@@ -1,0 +1,6 @@
+{
+  "name": "libsvkapp",
+  "version": "1.0.0",
+  "description": "SVKApp native bridge types",
+  "types": "index.d.ts"
+}

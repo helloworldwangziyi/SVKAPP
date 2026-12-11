@@ -1,0 +1,27 @@
+# Build outputs
+build/
+out/
+cmake-build-*/
+.gradle/
+.cxx/
+.hvigor/
+oh_modules/
+node_modules/
+.idea/
+.vscode/
+
+# Generated platform projects and signing material
+local.properties
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp

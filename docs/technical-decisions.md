@@ -1,0 +1,116 @@
+# 实施前技术决策
+
+本文记录会阻塞新项目实现的技术选择。未决项是真实缺口，不在编码时悄悄沿用旧工程方案。
+
+## 1. 已确定
+
+| 项目 | 决策 |
+| --- | --- |
+| 工程关系 | 全新独立工程，不复制或依赖旧 `SVK` |
+| 公共页面逻辑 | 除平台适配层外，全部使用同一份 C++ |
+| 公共应用入口 | 双端调用同一个 C++ `createApplication()`，不分别实现业务启动流程 |
+| 操作系统引导壳 | 允许平台不同；Android Kotlin Activity + JNI，鸿蒙 ArkTS + N-API，均只做平台适配 |
+| 平台层语言 | Android 使用 Kotlin，鸿蒙使用 ArkTS；第三端确认后使用其原生宿主语言 |
+| C++/Android 构建基线 | C++17；AGP 8.5.2、Kotlin 2.0.0、Gradle 8.9、JDK 17、NDK 26.1.10909125 |
+| Android SDK 基线 | minSdk 26、compileSdk/targetSdk 34，首个 ABI 为 arm64-v8a |
+| Android 首发渲染 | Kotlin Canvas 软件后端执行 C++ 绘制命令；不代表 GPU/Vulkan 后端已完成 |
+| 鸿蒙构建与渲染 | DevEco SDK 5.0.5/API 17、C++17、ArkTS + N-API、Canvas `LengthMetricsUnit.PX` |
+| 最小导航单位 | 完整 Scene 对应的 Route |
+| 页内结构 | 最小持久 ViewTree |
+| 普通控件 | 自绘 View，不逐一创建系统 View/Surface |
+| 首个 Demo 数据 | 确定性本地数据，不依赖网络 |
+| 首个 Demo 页面 | 自绘首页 A、自绘详情 B、重新实现的多视图联动页 C |
+| 平台数量 | 三个；Android、鸿蒙已讨论，第三端待确认 |
+
+## 2. 编码前必须确认
+
+### 2.1 第三平台与设备矩阵
+
+- 第三个操作系统及最低系统版本。
+- Android、鸿蒙和第三端的首批验证设备/模拟器。
+- 首发实现平台。建议先 Android，再鸿蒙，再第三端，但最终完成标准仍是三端。
+- 手机横竖屏、折叠屏或桌面窗口是否属于首个 Demo 范围。
+
+### 2.2 渲染与窗口后端
+
+双端首发均已选择软件参考后端：C++ Canvas 只生成矩形、单行文本、线段和裁剪命令。Android 由 Kotlin `CanvasRenderer` 使用系统 `Canvas/Paint` 执行；鸿蒙由 ArkTS `CanvasRenderingContext2D` 以 `LengthMetricsUnit.PX` 执行。它们用于先验证 ViewTree、输入、导航和联动语义，不包含自研 Vulkan、独立 GPU 渲染线程或复杂文字排版。
+
+- 第三平台的实际后端仍需选择与验证，不能从双端 Canvas 推导其 GPU 能力。
+- 如果第三端是 iOS，必须单独评估 Metal 等后端，不能默认 Vulkan-only。
+- Android 与鸿蒙 C 页均已增加本地 HTML WebView 原型，用于验证自绘内容与系统组件的布局、输入和生命周期边界；当前不包含多个物理 Surface，双端设备行为分别验证。
+- 首版只保留 Demo 所需图元，不提前建设通用 RHI。
+
+### 2.3 双端入口、平台宿主与构建
+
+入口结论分为两层：
+
+- **可以做到**：应用创建入口及之后的所有公共实现只有一份 C++，双端调用同一个 `createApplication()`。
+- **不能按字面做到**：两个操作系统从第一条原生回调起就是同一个函数，并且完全不需要平台声明。Android 与鸿蒙的系统加载模型、回调签名和窗口创建方式不同。
+
+双端平台引导和构建链路已经建立；实际启动、命中和生命周期仍需各自真机验证：
+
+- Android 平台层确定使用 Kotlin，采用 `android.app.Activity`、SurfaceView/ViewGroup 等系统 View 和 JNI 调用公共 `createApplication()`。不再以“无自定义 Java/Kotlin”或 NativeActivity 为约束；Kotlin 负责系统对象、视图组合、输入、安全区、生命周期和系统能力，不能进入公共页面、导航或业务层。第一版优先直接使用系统 Activity，避免为 AppCompat 引入非必要依赖。
+- 鸿蒙按当前公开的 Stage/UIAbility、ArkUI/XComponent 和 Node-API 模型，保留最薄 `EntryAbility`、根页面/XComponent 与 N-API 适配。ArkTS 只加载原生宿主并转发生命周期，C++ 应用入口不能设计成脱离系统 UI 模型的独立进程 `main()`。
+- XML/JSON5、资源、签名、权限和打包配置不是公共 C++ 实现，不能从平台工程中省略。
+- 不为追求相同的 `main()` 名称引入额外公共线程或阻塞鸿蒙 UI 线程；统一的是应用创建语义和其后实现，不是事件循环写法。
+
+对 `estarxapp` 的实际核对结果：
+
+- Android 在 `jni/src/main_jni.c:72` 以 `main_jni(ANativeActivity*)` 启动，并在 `:126` 调用 `estarx_start()`；但 `jni/AndroidManifest.xml:67` 声明自定义 Application，`:80` 声明 `MyStartActivity`。`MyStartActivity.java` 继承 jar 中的 `StartActivity`，反编译确认后者继承 `android.app.NativeActivity`，且包含 WebView、键盘、权限等平台逻辑。因此该工程 Android 也不是无 Java 平台壳。
+- 鸿蒙在 `HmosProject/entry/src/main/module.json5:16` 将入口声明为 `EntryAbility.ets`；`EntryAbility.ets:44` 加载 ArkTS 页面，`Index.ets:346` 才调用 `EstarXNapi.mainOhos()`，`:819` 声明 XComponent。对应 C++ `main_ohos.cpp:188` 是 N-API 回调，`:237` 调用 `estarx_start()`。
+- 所以 `estarxapp` 的共同点是 `estarx_start()` 之后的核心，入口仍然是 Android NativeActivity/JNI 与鸿蒙 ArkTS/N-API 两条不同引导链。本项目只采用“公共核心共享、系统壳保持最薄”的边界，不复制其厚平台壳和业务入口配置。
+
+Android 构建基线已经确定：AGP 8.5.2、Kotlin 2.0.0、Gradle 8.9、JDK 17、NDK 26.1.10909125，C++17，minSdk 26，compileSdk/targetSdk 34，首个 ABI 为 arm64-v8a。Kotlin 2.2.10 与 AGP 8.5.2 lint 使用的 Kotlin 2.0 元数据不一致，因此统一使用 Kotlin 2.0.0，不通过忽略 lint 错误绕过。
+
+鸿蒙构建基线已经确定：DevEco SDK 5.0.5/API 17、C++17、arm64-v8a、ArkTS + N-API。设备为 API 26 时兼容该构建目标，但安装签名与系统版本兼容是两件事。
+
+仍需后续确认：
+
+- 双端真实设备的有效调试签名、安装和行为验证。
+- 第三端的最小 SDK、构建工具、包格式、ABI 和依赖策略。
+- 第三平台及其设备矩阵。
+
+### 2.4 文本和资源
+
+首版只提供平台字体执行的单行、裁剪文本，支持字号、颜色、对齐和粗体；C++ 不做完整文本测量、换行、复杂整形、字体回退或富文本。Demo 文案按这个边界控制长度。
+
+- 自定义字体、完整测量、换行、多语言与字体缩放留待后续实现。
+- 首个 Demo 不依赖网络图片或复杂资源。
+- 不能把当前文本能力宣称为完整文本 UI。
+
+### 2.5 多视图 C 页的内容类型
+
+C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条目，不创建多个物理 Surface。当前验证页内多 View 布局、共享状态、分页、纵向滚动、惯性、菜单以及单个系统 Web 组件的承载，不是系统多 Surface 合成能力。
+
+- 资讯页使用本地确定性 HTML，不依赖远端服务；Android 平台宿主按共享 `WebComponentDescriptor` 创建、更新、隐藏和销毁 WebView。
+- 原型中网页区域的原始触摸转发给共享 C++ `LinkedView`，由它唯一处理页面内滚动、分页和菜单；平台同步描述中的纵向偏移到 WebView，避免两个滚动状态写入者。
+- 当前原型未开放网页链接点击和 JavaScript；需要这些能力时，应先扩展明确的平台输入归属与回调协议。
+- 鸿蒙使用 ArkUI Web 与透明输入层接入同一描述；`loadData` 的 base/history 使用空占位，避免 HTML 中 `#` 颜色值被当成 URL 片段。
+- 鸿蒙在同一 C Route 内切 Tab 时仅隐藏 Web 组件，离开 C 时才销毁；滚动位置仅在变化超过 0.5 物理像素时同步，避免重复加载和重复滚动调用。
+- 菜单使用与主页面同帧的独立 Overlay Canvas 覆盖在 Web 上方，双端均不再为菜单隐藏 Web。鸿蒙 Overlay 每帧先清空并使用透明背景，Android 使用独立透明 Overlay View。
+- 鸿蒙帧调度使用 `displaySync`，按需启动并在回调后停止，动画请求范围为 30–120 Hz、期望 120 Hz；网页滚动使用零时长 `scrollTo`。
+- 其他平台组件、多物理 Surface 仍是后续独立探针范围。
+
+## 3. 建议在首个 Scene 前完成的最小探针
+
+这些探针属于新项目技术验证，不复制旧工程：
+
+1. App 能创建窗口/根宿主并退出。
+2. 自绘后端能清屏、绘制几何图元并正确处理尺寸变化。
+3. 原始触摸能转换到统一坐标，包含 pointerId 和时间戳。
+4. VSync 或等效机制能按需请求一帧，静止时不持续空转。
+5. 系统返回、前后台和底层绘制目标重建能进入统一生命周期。
+6. 如果 C 页需要系统组件，验证它与自绘内容的层级、裁剪和命中。
+
+探针只证明平台可行，不替代 A/B/C 完整 Demo 验收。
+
+## 4. 后续才决策
+
+以下不阻塞第一条最小链路，不提前建设：
+
+- 真实 HTTP/TCP 数据层及其线程方案。
+- 复杂字体整形、完整图片解码和可访问性体系。
+- 通用控件库、Table、复杂图表。
+- SceneHost/平台成员池化容量。
+- 局部布局、dirty rect、离屏缓存和复杂动画。
+- 进程被杀后的页面状态持久化。

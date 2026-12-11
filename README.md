@@ -1,0 +1,101 @@
+# SVKApp
+
+SVKApp 是一个计划跨三个平台的全新 App 框架与示例工程。框架以**完整界面 Scene**作为最小导航单位，在 Scene 内提供自绘 View 的组合、布局、联动、输入分发和绘制能力，并在 App 启动后提供独立导航栈。
+
+## 当前状态
+
+已实现第一版 C++ core、共享 `createApplication()`、A/B/C Demo 页面和双端平台宿主：
+
+- A：自绘首页，本地状态和两个导航 Button。
+- B：自绘详情，支持 Button 和系统返回，A 的状态在返回后保留。
+- C：多 View 联动页，包含 Header 收缩、三页分页、纵向滚动、惯性和右侧菜单；行情、自选仍自绘，资讯页在 Android、鸿蒙上使用本地 HTML WebView。
+- Host：直接运行同一套 C++ 页面，覆盖布局、点击取消、多指、导航恢复和 C 页交互。
+- Android：Kotlin Activity + JNI + Canvas 软件后端，输入和生命周期转发到 C++；真机已验证 A/B/C、状态恢复、菜单、分页、滚动、前后台及连续 20 次 A/B 往返。
+- 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复。
+
+当前已实现 Android、鸿蒙双端构建链路。双端资讯 WebView 原型均由 C++ 统一处理分页、Header 和纵向手势，再同步网页滚动位置；本地 HTML 不依赖网络。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
+
+设计与实施文档：
+
+- [产品需求与边界](docs/product-requirements.md)
+- [总体架构](docs/architecture.md)
+- [首个完整 Demo 的实施路线与验收标准](docs/demo-roadmap.md)
+- [实施前技术决策](docs/technical-decisions.md)
+
+## 已确定的立项原则
+
+1. 这是全新工程，不基于旧 `SVK` demo 创建。
+2. 不复制或依赖旧工程的源码、头文件、CMake、平台宿主、构建产物和第三方代码，不将旧工程作为 Git submodule。
+3. 旧工程只用于观察目标界面的布局与交互效果，不构成 API、实现或兼容性约束。
+4. 新框架从 `Application → Scene → ViewTree → Render/Platform` 出发，而不是从 Surface API 向上扩展。
+5. 自绘 Button 等 View 必须能接收点击等输入并发起页面导航。
+6. 目标场景中的多视图布局、滚动、分页、联动和菜单在新框架中重新实现。
+7. 首个完整 Demo 使用确定性本地数据，先验证完整交互链路，不以静态画面或空工程冒充完成。
+8. 最终目标是三个平台运行同一套 C++ 页面与交互逻辑；平台差异由各自宿主和渲染后端承担。
+9. 除平台适配层外，应用入口、Scene、View、输入、导航和业务实现只有一份 C++。双端调用同一个 C++ `createApplication()`，不分别实现业务启动流程。
+10. 操作系统原生引导入口不属于公共应用入口：平台层使用各端原生实现，Android 采用 Kotlin Activity、系统 View 与 JNI，鸿蒙采用 ArkTS Ability/XComponent 与 C++ N-API；XML/JSON5 配置仍由平台构建保留。
+
+## 构建与验证
+
+Host：
+
+```bash
+cmake -S . -B build/host
+cmake --build build/host
+ctest --test-dir build/host --output-on-failure
+```
+
+Android：
+
+```bash
+cd platform/android
+export JAVA_HOME=/Users/wangziyi/Library/Java/JavaVirtualMachines/jbr-17.0.14/Contents/Home
+export ANDROID_HOME=/Users/wangziyi/Library/Android/sdk
+./gradlew assembleDebug lintDebug --no-daemon
+```
+
+APK 输出为 `platform/android/app/build/outputs/apk/debug/app-debug.apk`。Android 设备连接后使用 `adb install -r` 安装。
+
+鸿蒙：
+
+```bash
+cd platform/harmony
+export DEVECO_SDK_HOME=/Applications/DevEco-Studio.app/Contents/sdk
+export JAVA_HOME=/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home
+/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw assembleHap --no-daemon
+```
+
+配置有效调试签名后，HAP 输出为 `platform/harmony/entry/build/default/outputs/default/entry-default-signed.hap`；无签名配置时输出 `entry-default-unsigned.hap`。当前 `default` 产品已关联本机调试签名，可通过脚本安装和启动：
+
+```bash
+hdc install -r platform/harmony/entry/build/default/outputs/default/entry-default-signed.hap
+hdc shell aa start -a EntryAbility -b com.svkapp.demo
+```
+
+更换设备或签名失效时，需通过 DevEco/Huawei 为 `com.svkapp.demo` 和新设备重新配置；公共 OpenHarmony 调试 Profile 的本地校验通过不等于商用设备会接受。
+
+主要源码：
+
+```text
+app/
+  src/create_application.cpp  唯一应用入口，只创建 Application 和 A 首页
+  src/home_scene.h/.cpp       A 首页及本地状态
+  src/detail_scene.h/.cpp     B 详情页
+  src/linked_scene.h/.cpp     C 联动页、资讯 HTML 和共享交互状态
+core/                        Canvas、ViewTree、Web 组件描述、输入、Scene 和 Navigator
+platform/android/            Kotlin 宿主、JNI、Canvas 后端、WebView 和 Android 构建
+platform/harmony/            ArkTS 宿主、N-API、PX Canvas 后端、Web 组件和 HAP 构建
+tests/                       共享核心与页面行为回归
+```
+
+A 页按钮通过 `navigateTo<DetailScene>(density)`、`navigateTo<LinkedScene>(density)` 提交导航，B/C 通过 `navigateBack()` 返回；Route 栈仍由 core 的 Navigator 唯一持有。
+
+## 项目名称与位置
+
+- 项目名：`SVKApp`
+- 本机位置：`/Users/wangziyi/project/SVKApp`
+- 旧参考工程：`/Users/wangziyi/project/SVK`，只读参考，不是本项目的依赖。
+
+## 下一步
+
+下一步复核 Android Overlay 真机表现，并验证双端尺寸变化和更多生命周期场景；多物理 Surface、自绘 Vulkan 和第三平台分别评审，不由当前软件后端推导为已支持。

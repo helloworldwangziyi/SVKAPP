@@ -1,0 +1,5 @@
+add_executable(svk_core_tests test_application.cpp)
+target_link_libraries(svk_core_tests PRIVATE svk_app)
+target_include_directories(svk_core_tests PRIVATE "${CMAKE_SOURCE_DIR}/app/src")
+target_compile_options(svk_core_tests PRIVATE -Wall -Wextra -Werror)
+add_test(NAME svk_core_tests COMMAND svk_core_tests)

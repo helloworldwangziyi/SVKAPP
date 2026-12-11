@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "SVKApp native demo module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "SVKApp native application host"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "SVKApp Demo"
+    }
+  ]
+}
