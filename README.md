@@ -8,7 +8,7 @@ SVKApp 是一个计划跨三个平台的全新 App 框架与示例工程。框�
 
 - A：自绘首页，本地状态和两个导航 Button。
 - B：自绘详情，支持 Button 和系统返回，A 的状态在返回后保留。
-- C：多 View 联动页，包含 Header 收缩、三页分页、纵向滚动、惯性和右侧菜单；行情、自选仍自绘，资讯页在 Android、鸿蒙上使用本地 HTML WebView。
+- C：多 View 联动页，包含 Header 收缩、三页分页、纵向滚动、惯性和右侧菜单；进入时 Tab 与正文位于屏幕下方，只显示 Tab，向上拖动后正文拉入顶部；资讯和自选页在 Android、鸿蒙上使用本地 HTML WebView，行情页保持自绘。
 - Host：直接运行同一套 C++ 页面，覆盖布局、点击取消、多指、导航恢复和 C 页交互。
 - Android：Kotlin Activity + JNI + Canvas 软件后端，输入和生命周期转发到 C++；真机已验证 A/B/C、状态恢复、菜单、分页、滚动、前后台及连续 20 次 A/B 往返。
 - 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复。
@@ -81,7 +81,7 @@ app/
   src/create_application.cpp  唯一应用入口，只创建 Application 和 A 首页
   src/home_scene.h/.cpp       A 首页及本地状态
   src/detail_scene.h/.cpp     B 详情页
-  src/linked_scene.h/.cpp     C 联动页、资讯 HTML 和共享交互状态
+  src/linked_scene.h/.cpp     C 联动页、资讯/自选 HTML 和共享交互状态
 core/                        Canvas、ViewTree、Web 组件描述、输入、Scene 和 Navigator
 platform/android/            Kotlin 宿主、JNI、Canvas 后端、WebView 和 Android 构建
 platform/harmony/            ArkTS 宿主、N-API、PX Canvas 后端、Web 组件和 HAP 构建

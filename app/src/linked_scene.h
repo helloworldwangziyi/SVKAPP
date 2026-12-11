@@ -34,6 +34,8 @@ public:
     float pageProgress() const;
     // Header 已收缩的距离，单位为物理像素。
     float outerOffset() const;
+    // 进入 C 页时仍在屏幕外的内容距离，向上拖动后逐渐减为 0。
+    float entryRevealOffset() const;
     // 抽屉开合比例，0 为关闭，1 为完全打开。
     float drawerProgress() const;
 

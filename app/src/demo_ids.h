@@ -15,6 +15,7 @@ constexpr svk::ViewId linkedRoot = 3000;
 constexpr svk::ViewId linkedBack = 3001;
 constexpr svk::ViewId linkedMenu = 3002;
 constexpr svk::ViewId linkedNewsWeb = 3003;
+constexpr svk::ViewId linkedFavoritesWeb = 3004;
 constexpr svk::ViewId linkedTabBase = 3100;
 
 } // namespace svkapp::demo_ids

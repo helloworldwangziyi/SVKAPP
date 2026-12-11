@@ -53,6 +53,25 @@ void click(Application& application, svk::ViewId id, double time) {
     pointer(application, PointerAction::Up, frame.centerX(), frame.centerY(), time + 0.04);
 }
 
+void revealLinked(Application& application, double time) {
+    auto* linked = dynamic_cast<svkapp::LinkedScene*>(application.activeScene());
+    CHECK(linked != nullptr);
+    auto* tab = application.findView(svkapp::demo_ids::linkedTabBase);
+    CHECK(tab != nullptr);
+    const auto frame = tab->frame();
+    const float revealDistance = linked->entryRevealOffset();
+    CHECK(revealDistance > 0.0F);
+    pointer(application, PointerAction::Down, frame.centerX(), frame.centerY(), time);
+    pointer(application, PointerAction::Move, frame.centerX(),
+            frame.centerY() - revealDistance, time + 0.20);
+    Canvas canvas;
+    application.render(canvas, time + 0.20);
+    pointer(application, PointerAction::Up, frame.centerX(),
+            frame.centerY() - revealDistance, time + 0.24);
+    application.render(canvas, time + 0.25);
+    CHECK_NEAR(linked->entryRevealOffset(), 0.0F, 0.001F);
+}
+
 std::string text(Application& application, svk::ViewId id) {
     auto* view = dynamic_cast<svk::TextView*>(application.findView(id));
     CHECK(view != nullptr);
@@ -140,13 +159,20 @@ void testLinkedPagingScrollAndDrawer() {
     CHECK(linked != nullptr);
     Canvas canvas;
     application->render(canvas, 1.10);
+    CHECK_NEAR(linked->entryRevealOffset(), 650.0F, 0.001F);
+    CHECK_NEAR(application->findView(svkapp::demo_ids::linkedTabBase)->frame().y, 735.0F, 0.001F);
+    CHECK_NEAR(application->findView(svkapp::demo_ids::linkedNewsWeb)->frame().y, 780.0F, 0.001F);
+    CHECK(application->webComponents().size() == 2);
+    CHECK(!application->webComponents()[0].visible());
+    CHECK(!application->webComponents()[1].visible());
+    revealLinked(*application, 1.20);
 
     click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
     application->render(canvas, 2.06);
     application->render(canvas, 2.30);
     CHECK(linked->selectedPage() == 1);
     CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK(application->webComponents().front().viewId == svkapp::demo_ids::linkedNewsWeb);
     CHECK(application->webComponents().front().html.find("本地 HTML") != std::string::npos);
     const auto webBounds = application->webComponents().front().bounds;
@@ -159,15 +185,15 @@ void testLinkedPagingScrollAndDrawer() {
     pointer(*application, PointerAction::Down, 200.0F, 700.0F, 3.0);
     pointer(*application, PointerAction::Move, 200.0F, 600.0F, 3.016);
     application->render(canvas, 3.016);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK_NEAR(application->webComponents().front().bounds.height, webBounds.height, 0.001F);
-    CHECK_NEAR(application->webComponents().front().bounds.y, webBounds.y - 100.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().bounds.y, webBounds.y, 0.001F);
     CHECK_NEAR(application->webComponents().front().clipBounds.bottom(), 780.0F, 0.001F);
-    CHECK_NEAR(application->webComponents().front().scrollY, 0.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().scrollY, 100.0F, 0.001F);
     pointer(*application, PointerAction::Move, 200.0F, 450.0F, 3.032);
     CHECK_NEAR(linked->outerOffset(), 170.0F, 0.001F);
     application->render(canvas, 3.032);
-    CHECK_NEAR(application->webComponents().front().scrollY, 80.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().scrollY, 250.0F, 0.001F);
     pointer(*application, PointerAction::Up, 200.0F, 450.0F, 3.048);
     application->render(canvas, 3.064);
     size_t headerCommand = canvas.commands().size();
@@ -194,7 +220,7 @@ void testLinkedPagingScrollAndDrawer() {
     pointer(*application, PointerAction::Down, 40.0F, 600.0F, 4.0);
     pointer(*application, PointerAction::Move, 200.0F, 600.0F, 4.032);
     application->render(canvas, 4.032);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK_NEAR(application->webComponents().front().bounds.x, 160.0F, 0.001F);
     CHECK_NEAR(application->webComponents().front().clipBounds.width, 240.0F, 0.001F);
     const auto retainedScroll = application->webComponents().front().scrollY;
@@ -202,13 +228,13 @@ void testLinkedPagingScrollAndDrawer() {
     application->render(canvas, 4.30);
     CHECK(linked->selectedPage() == 0);
     CHECK_NEAR(linked->pageProgress(), 0.0F, 0.001F);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK(!application->webComponents().front().visible());
 
     pointer(*application, PointerAction::Down, 320.0F, 600.0F, 4.4);
     pointer(*application, PointerAction::Move, 160.0F, 600.0F, 4.432);
     application->render(canvas, 4.432);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK_NEAR(application->webComponents().front().bounds.x, 240.0F, 0.001F);
     CHECK_NEAR(application->webComponents().front().scrollY, retainedScroll, 0.001F);
     pointer(*application, PointerAction::Up, 160.0F, 600.0F, 4.464);
@@ -217,7 +243,7 @@ void testLinkedPagingScrollAndDrawer() {
     pointer(*application, PointerAction::Down, 320.0F, 600.0F, 4.75);
     pointer(*application, PointerAction::Move, 160.0F, 600.0F, 4.78);
     application->render(canvas, 4.78);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK_NEAR(application->webComponents().front().bounds.x, -160.0F, 0.001F);
     CHECK_NEAR(application->webComponents().front().clipBounds.x, 0.0F, 0.001F);
     CHECK_NEAR(application->webComponents().front().clipBounds.width, 240.0F, 0.001F);
@@ -240,12 +266,16 @@ void testWebComponentVisibility() {
     click(*application, svkapp::demo_ids::homeLinked, 1.0);
     Canvas canvas;
     application->render(canvas, 1.10);
-    CHECK(application->webComponents().size() == 1);
-    CHECK(!application->webComponents().front().visible());
+    CHECK(application->webComponents().size() == 2);
+    CHECK(!application->webComponents()[0].visible());
+    CHECK(!application->webComponents()[1].visible());
+    revealLinked(*application, 1.20);
 
     click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
     application->render(canvas, 2.30);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
+    CHECK(application->webComponents()[0].visible());
+    CHECK(!application->webComponents()[1].visible());
 
     Canvas overlay;
     application->render(canvas, 2.31, &overlay);
@@ -253,12 +283,19 @@ void testWebComponentVisibility() {
     CHECK(webOnlyCommands > 0);
     click(*application, svkapp::demo_ids::linkedMenu, 3.0);
     application->render(canvas, 3.30, &overlay);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK(overlay.commands().size() > webOnlyCommands);
     CHECK(application->handleBack());
     application->render(canvas, 3.60, &overlay);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     CHECK(overlay.commands().size() == webOnlyCommands);
+
+    click(*application, svkapp::demo_ids::linkedTabBase + 2, 3.80);
+    application->render(canvas, 4.10);
+    CHECK(application->webComponents().size() == 2);
+    CHECK(!application->webComponents()[0].visible());
+    CHECK(application->webComponents()[1].visible());
+    CHECK(application->webComponents()[1].html.find("自选 WebView") != std::string::npos);
 
     CHECK(application->handleBack());
     application->render(canvas, 4.0);
@@ -315,6 +352,7 @@ void testWebScrollReversalAndFling() {
     Canvas overlay;
     click(*application, svkapp::demo_ids::homeLinked, 1.0);
     application->render(canvas, 1.10);
+    revealLinked(*application, 1.20);
     click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
     application->render(canvas, 2.30);
 
@@ -326,7 +364,7 @@ void testWebScrollReversalAndFling() {
     pointer(*application, PointerAction::Down, 200.0F, 730.0F, 4.0);
     pointer(*application, PointerAction::Move, 200.0F, 60.0F, 4.2);
     application->render(canvas, 4.2, &overlay);
-    CHECK(application->webComponents().size() == 1);
+    CHECK(application->webComponents().size() == 2);
     const float bottom = application->webComponents().front().scrollY;
     CHECK_NEAR(bottom, 950.0F, 0.001F);
     CHECK(!overlay.commands().empty());
