@@ -148,13 +148,15 @@ View* ViewGroup::findView(ViewId id) {
 
 void ViewGroup::collectWebComponents(std::vector<WebComponentDescriptor>& components,
                                      const Rect& clip) const {
-    if (!visible() || frame().empty()) return;
-    const float left = std::max(frame().left(), clip.left());
-    const float top = std::max(frame().top(), clip.top());
-    const float right = std::min(frame().right(), clip.right());
-    const float bottom = std::min(frame().bottom(), clip.bottom());
-    if (right <= left || bottom <= top) return;
-    const Rect childClip{left, top, right - left, bottom - top};
+    Rect childClip;
+    if (visible() && !clip.empty()) {
+        const float left = std::max(frame().left(), clip.left());
+        const float top = std::max(frame().top(), clip.top());
+        const float right = std::min(frame().right(), clip.right());
+        const float bottom = std::min(frame().bottom(), clip.bottom());
+        childClip = Rect{left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
+    }
+    // 空裁剪仍保留子节点身份，让平台区分暂时隐藏和从 ViewTree 移除。
     for (const auto& child : children_) child->collectWebComponents(components, childClip);
 }
 

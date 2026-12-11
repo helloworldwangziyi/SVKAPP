@@ -37,6 +37,7 @@ public:
     float density() const { return config_.density; }
     const Rect& safeFrame() const { return safeFrame_; }
     View* findView(ViewId id) const;
+    // 最近一帧的 Web 节点快照，包含暂时被裁剪的节点，按 ViewTree 绘制顺序排列。
     const std::vector<WebComponentDescriptor>& webComponents() const { return webComponents_; }
 
 private:

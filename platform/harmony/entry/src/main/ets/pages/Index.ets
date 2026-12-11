@@ -1,8 +1,8 @@
 import display from '@ohos.display';
 import displaySync from '@ohos.graphics.displaySync';
-import webview from '@ohos.web.webview';
 import { CanvasRenderer } from '../host/CanvasRenderer';
-import { FrameHost, runtimeHost, WebComponentState } from '../host/RuntimeHost';
+import { FrameHost, runtimeHost } from '../host/RuntimeHost';
+import { WebComponentEntry, WebComponentHost, WebComponentState } from '../host/WebComponentHost';
 
 @Entry
 @Component
@@ -11,39 +11,24 @@ struct Index {
   private overlayRenderer: CanvasRenderer = new CanvasRenderer();
   private frameSync: displaySync.DisplaySync = displaySync.create();
   private frameCallback: (info: displaySync.IntervalInfo) => void = () => {
-    this.frameSync.stop();
-    this.frameScheduled = false;
-    this.renderFrame();
+    if (!this.renderFrame()) {
+      this.frameSync.stop();
+      this.frameScheduled = false;
+    }
   };
   private frameHost: FrameHost = new FrameHost(
     () => this.requestFrame(),
-    (state: WebComponentState) => this.syncWebComponent(state),
-    (routeId: number) => this.hideWebComponent(routeId),
+    (routeId: number, states: WebComponentState[]) => this.syncWebComponents(routeId, states),
   );
-  private webController: webview.WebviewController = new webview.WebviewController();
-  private webHtml: string = '';
-  private loadedHtml: string = '';
   private webRouteId: number = 0;
-  private webViewId: number = 0;
-  private webControllerAttached: boolean = false;
-  private lastAppliedScrollY: number = -1;
+  private webEntries: Map<number, WebComponentEntry> = new Map();
   private frameScheduled: boolean = false;
   private areaWidth: number = 0;
   private areaHeight: number = 0;
   private activePointer: number = -1;
   private multiTouch: boolean = false;
 
-  @State private webCreated: boolean = false;
-  @State private webVisible: boolean = false;
-  @State private webLeft: number = 0;
-  @State private webTop: number = 0;
-  @State private webRight: number = 0;
-  @State private webBottom: number = 0;
-  @State private webClipLeft: number = 0;
-  @State private webClipTop: number = 0;
-  @State private webClipRight: number = 0;
-  @State private webClipBottom: number = 0;
-  @State private webScrollY: number = 0;
+  @State private webComponents: WebComponentEntry[] = [];
 
   aboutToAppear(): void {
     this.frameSync.setExpectedFrameRateRange({ min: 30, max: 120, expected: 120 });
@@ -67,8 +52,8 @@ struct Index {
   aboutToDisappear(): void {
     this.frameSync.off('frame', this.frameCallback);
     this.frameSync.stop();
-    this.webCreated = false;
-    this.webVisible = false;
+    this.webEntries.clear();
+    this.webComponents = [];
     runtimeHost.destroy();
   }
 
@@ -88,64 +73,34 @@ struct Index {
     this.frameSync.start();
   }
 
-  private renderFrame(): void {
-    if (!runtimeHost.hasApp()) return;
+  private renderFrame(): boolean {
+    if (!runtimeHost.hasApp()) return false;
     this.overlayRenderer.clear(this.areaWidth, this.areaHeight);
-    const needsFrame = runtimeHost.render(this.renderer, this.overlayRenderer, Date.now() / 1000.0);
-    if (needsFrame) this.requestFrame();
+    return runtimeHost.render(this.renderer, this.overlayRenderer, Date.now() / 1000.0);
   }
 
-  private syncWebComponent(state: WebComponentState): void {
-    if (this.webRouteId !== state.routeId || this.webViewId !== state.viewId) {
-      this.loadedHtml = '';
-      this.lastAppliedScrollY = -1;
-      this.webControllerAttached = false;
-      this.webRouteId = state.routeId;
-      this.webViewId = state.viewId;
-    }
-    if (this.webHtml !== state.html) this.webHtml = state.html;
-    this.webLeft = state.left;
-    this.webTop = state.top;
-    this.webRight = state.right;
-    this.webBottom = state.bottom;
-    this.webClipLeft = state.clipLeft;
-    this.webClipTop = state.clipTop;
-    this.webClipRight = state.clipRight;
-    this.webClipBottom = state.clipBottom;
-    this.webScrollY = state.scrollY;
-    this.webCreated = true;
-    this.webVisible = true;
-    this.updateWebContent();
-  }
-
-  private hideWebComponent(routeId: number): void {
+  private syncWebComponents(routeId: number, states: WebComponentState[]): void {
     if (this.webRouteId !== routeId) {
+      this.webEntries.clear();
       this.webRouteId = routeId;
-      this.webViewId = 0;
-      this.webCreated = false;
-      this.webControllerAttached = false;
-      this.loadedHtml = '';
-      this.lastAppliedScrollY = -1;
     }
-    this.webVisible = false;
-  }
-
-  private updateWebContent(): void {
-    if (!this.webVisible || !this.webControllerAttached || this.webHtml.length === 0) return;
-    try {
-      if (this.loadedHtml !== this.webHtml) {
-        console.info(`SVKApp Web loadData length=${this.webHtml.length}`);
-        // 空占位避免 HTML 中的 # 颜色值被鸿蒙当作 URL 片段解析。
-        this.webController.loadData(this.webHtml, 'text/html', 'UTF-8', ' ', ' ');
-        this.loadedHtml = this.webHtml;
-        this.lastAppliedScrollY = -1;
+    const next: WebComponentEntry[] = [];
+    const entries: Map<number, WebComponentEntry> = new Map();
+    for (const state of states) {
+      let entry = this.webEntries.get(state.viewId);
+      if (entry === undefined) {
+        if (!state.visible) continue;
+        entry = new WebComponentEntry(routeId, state);
+      } else {
+        entry.state = state;
       }
-      if (Math.abs(this.lastAppliedScrollY - this.webScrollY) > 0.5) {
-        this.webController.scrollTo(0, px2vp(this.webScrollY), 0);
-        this.lastAppliedScrollY = this.webScrollY;
-      }
-    } catch (error) {
-      console.error(`SVKApp Web update failed: ${JSON.stringify(error)}`);
+      entries.set(state.viewId, entry);
+      next.push(entry);
+    }
+    this.webEntries = entries;
+    if (next.length !== this.webComponents.length ||
+      next.some((entry: WebComponentEntry, index: number) => entry.key !== this.webComponents[index].key)) {
+      this.webComponents = next;
     }
   }
 
@@ -153,11 +108,11 @@ struct Index {
     runtimeHost.touch(action, id, x, y, Date.now() / 1000.0);
   }
 
-  private handleTouch(event: TouchEvent, offsetX: number = 0, offsetY: number = 0): void {
+  private handleTouch(event: TouchEvent): void {
     if (event.changedTouches.length === 0) return;
     const touch = event.changedTouches[0];
-    const x = vp2px(touch.x) + offsetX;
-    const y = vp2px(touch.y) + offsetY;
+    const x = vp2px(touch.x);
+    const y = vp2px(touch.y);
     if (event.type === TouchType.Down && event.touches.length > 1) {
       if (!this.multiTouch && this.activePointer >= 0) this.touch(3, this.activePointer, x, y);
       this.multiTouch = true;
@@ -193,61 +148,25 @@ struct Index {
         .onReady(() => {
           runtimeHost.create(this.frameHost, display.getDefaultDisplaySync().densityPixels);
           this.updateViewport();
-          this.renderFrame();
+          this.requestFrame();
         })
         .onAreaChange((oldArea: Area, newArea: Area) => {
           this.areaWidth = vp2px(newArea.width as number);
           this.areaHeight = vp2px(newArea.height as number);
           this.updateViewport();
         })
-        .onTouch((event: TouchEvent) => this.handleTouch(event))
 
-      if (this.webCreated) {
-        Stack() {
-          Web({ src: 'about:blank', controller: this.webController })
-            .width(px2vp(this.webRight - this.webLeft))
-            .height(px2vp(this.webBottom - this.webTop))
-            .position({
-              x: px2vp(this.webLeft - this.webClipLeft),
-              y: px2vp(this.webTop - this.webClipTop),
-            })
-            .javaScriptAccess(false)
-            .fileAccess(false)
-            .onControllerAttached(() => {
-              this.webControllerAttached = true;
-              setTimeout(() => this.updateWebContent(), 0);
-            })
-            .onPageEnd(() => {
-              this.webControllerAttached = true;
-              console.info('SVKApp Web pageEnd');
-              this.updateWebContent();
-            })
-
-          Column()
-            .width(px2vp(this.webRight - this.webLeft))
-            .height(px2vp(this.webBottom - this.webTop))
-            .position({
-              x: px2vp(this.webLeft - this.webClipLeft),
-              y: px2vp(this.webTop - this.webClipTop),
-            })
-            .backgroundColor('#00000000')
-            .hitTestBehavior(HitTestMode.Block)
-            .onTouch((event: TouchEvent) => this.handleTouch(event, this.webLeft, this.webTop))
-        }
-        .alignContent(Alignment.TopStart)
-        .width(px2vp(this.webClipRight - this.webClipLeft))
-        .height(px2vp(this.webClipBottom - this.webClipTop))
-        .position({ x: px2vp(this.webClipLeft), y: px2vp(this.webClipTop) })
-        .visibility(this.webVisible ? Visibility.Visible : Visibility.Hidden)
-        .clip(true)
-      }
+      ForEach(this.webComponents, (entry: WebComponentEntry) => {
+        WebComponentHost({ entry: entry })
+      }, (entry: WebComponentEntry) => entry.key)
 
       Canvas(this.overlayRenderer.context)
         .width('100%')
         .height('100%')
         .backgroundColor('#00000000')
-        .hitTestBehavior(HitTestMode.None)
-        .onReady(() => this.renderFrame())
+        .hitTestBehavior(HitTestMode.Block)
+        .onTouch((event: TouchEvent) => this.handleTouch(event))
+        .onReady(() => this.requestFrame())
     }
     .alignContent(Alignment.TopStart)
     .width('100%')

@@ -82,13 +82,11 @@ Android 构建基线已经确定：AGP 8.5.2、Kotlin 2.0.0、Gradle 8.9、JDK 1
 
 C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条目，不创建多个物理 Surface。当前验证页内多 View 布局、共享状态、分页、纵向滚动、惯性、菜单以及单个系统 Web 组件的承载，不是系统多 Surface 合成能力。
 
-- 资讯页使用本地确定性 HTML，不依赖远端服务；Android 平台宿主按共享 `WebComponentDescriptor` 创建、更新、隐藏和销毁 WebView。
-- 原型中网页区域的原始触摸转发给共享 C++ `LinkedView`，由它唯一处理页面内滚动、分页和菜单；平台同步描述中的纵向偏移到 WebView，避免两个滚动状态写入者。
-- 当前原型未开放网页链接点击和 JavaScript；需要这些能力时，应先扩展明确的平台输入归属与回调协议。
-- 鸿蒙使用 ArkUI Web 与透明输入层接入同一描述；`loadData` 的 base/history 使用空占位，避免 HTML 中 `#` 颜色值被当成 URL 片段。
-- 鸿蒙在同一 C Route 内切 Tab 时仅隐藏 Web 组件，离开 C 时才销毁；滚动位置仅在变化超过 0.5 物理像素时同步，避免重复加载和重复滚动调用。
-- 菜单使用与主页面同帧的独立 Overlay Canvas 覆盖在 Web 上方，双端均不再为菜单隐藏 Web。鸿蒙 Overlay 每帧先清空并使用透明背景，Android 使用独立透明 Overlay View。
-- 鸿蒙帧调度使用 `displaySync`，按需启动并在回调后停止，动画请求范围为 30–120 Hz、期望 120 Hz；网页滚动使用零时长 `scrollTo`。
+- Scene 可通过 `svk::WebView` 创建一个或多个 Web 节点。平台宿主按 Route 和 View 身份同步整帧快照，按 ViewTree 顺序合成。节点被裁剪时保留已创建的实例，节点移除或离开 Route 时释放。
+- 双端在固定的全屏宿主接收触摸，再交给共享 C++ `LinkedView` 处理分页、滚动和菜单。Header 和网页按顺序消费每一段纵向位移，触底后可以立即反向滚动。网页、滚动条和抽屉共享同一帧状态。
+- 可预先确定高度的本地文档通过 `setDocumentHeight()` 启用整页平移。core 根据视口、父级裁剪和滚动偏移生成渲染几何，双端使用相同的平移和裁剪。高度未知的文档继续使用系统 Web 的内部滚动。C 页的资讯文档采用前一种方式。Android 在系统布局和绘制前提交 Web 几何，主 Canvas 和 Overlay 读取同一份快照。
+- 菜单和滚动条绘制在独立的透明 Overlay 上。鸿蒙帧调度使用 `displaySync`，动画期间保持回调，静止时停止，请求范围为 30–120 Hz、期望 120 Hz。
+- 当前原型仅处理本地文档，网页链接点击和 JavaScript 保持关闭。鸿蒙 `loadData` 的 base/history 使用空占位，避免 HTML 中的 `#` 颜色值被当作 URL 片段。
 - 其他平台组件、多物理 Surface 仍是后续独立探针范围。
 
 ## 3. 建议在首个 Scene 前完成的最小探针

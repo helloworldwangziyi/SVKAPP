@@ -15,6 +15,13 @@ void WebView::setHtml(std::string html) {
     markDirty(DirtyPlatform | DirtyPaint);
 }
 
+void WebView::setDocumentHeight(float height) {
+    const float updated = std::max(0.0F, height);
+    if (documentHeight_ == updated) return;
+    documentHeight_ = updated;
+    markDirty(DirtyPlatform);
+}
+
 void WebView::setScrollOffset(float offset) {
     const float updated = std::max(0.0F, offset);
     if (scrollOffset_ == updated) return;
@@ -24,14 +31,19 @@ void WebView::setScrollOffset(float offset) {
 
 void WebView::collectWebComponents(std::vector<WebComponentDescriptor>& components,
                                    const Rect& clip) const {
-    if (!visible() || frame().empty()) return;
-    const float left = std::max(frame().left(), clip.left());
-    const float top = std::max(frame().top(), clip.top());
-    const float right = std::min(frame().right(), clip.right());
-    const float bottom = std::min(frame().bottom(), clip.bottom());
-    if (right <= left || bottom <= top) return;
+    Rect visibleBounds;
+    if (visible() && !clip.empty()) {
+        const float left = std::max(frame().left(), clip.left());
+        const float top = std::max(frame().top(), clip.top());
+        const float right = std::min(frame().right(), clip.right());
+        const float bottom = std::min(frame().bottom(), clip.bottom());
+        visibleBounds = Rect{left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
+    }
+    const float offset = documentHeight_ > 0.0F
+        ? std::min(scrollOffset_, std::max(0.0F, documentHeight_ - frame().height))
+        : scrollOffset_;
     components.push_back(WebComponentDescriptor{
-        id(), frame(), Rect{left, top, right - left, bottom - top}, scrollOffset_, html_});
+        id(), frame(), visibleBounds, offset, html_, documentHeight_, background_.value});
 }
 
 } // namespace svk

@@ -15,6 +15,7 @@ constexpr uint32_t kLogDomain = 0x534B;
 constexpr const char* kLogTag = "SVKApp";
 
 napi_value numberValue(napi_env env, double value);
+napi_value boolValue(napi_env env, bool value);
 
 struct NapiHost {
     napi_env env = nullptr;
@@ -80,41 +81,39 @@ struct NapiHost {
         napi_value result = nullptr;
         napi_get_reference_value(env, frameHost, &host);
         const auto& components = application->webComponents();
-        if (components.empty()) {
-            napi_get_named_property(env, host, "hideWebView", &callback);
-            napi_value route = numberValue(env, static_cast<double>(application->currentRouteId()));
-            const napi_status status = napi_call_function(env, host, callback, 1, &route, &result);
-            if (status != napi_ok) {
-                OH_LOG_Print(LOG_APP, LOG_ERROR, kLogDomain, kLogTag,
-                             "hideWebView failed: %{public}d", static_cast<int>(status));
-            }
-            return;
+        napi_value states = nullptr;
+        napi_create_array_with_length(env, components.size(), &states);
+        for (size_t index = 0; index < components.size(); ++index) {
+            const auto& component = components[index];
+            const auto bounds = component.renderBounds();
+            const auto& clip = component.clipBounds;
+            napi_value state = nullptr;
+            napi_create_object(env, &state);
+            napi_set_named_property(env, state, "viewId", numberValue(env, component.viewId));
+            napi_set_named_property(env, state, "left", numberValue(env, bounds.x));
+            napi_set_named_property(env, state, "top", numberValue(env, bounds.y));
+            napi_set_named_property(env, state, "width", numberValue(env, bounds.width));
+            napi_set_named_property(env, state, "height", numberValue(env, bounds.height));
+            napi_set_named_property(env, state, "clipLeft", numberValue(env, clip.left()));
+            napi_set_named_property(env, state, "clipTop", numberValue(env, clip.top()));
+            napi_set_named_property(env, state, "clipRight", numberValue(env, clip.right()));
+            napi_set_named_property(env, state, "clipBottom", numberValue(env, clip.bottom()));
+            napi_set_named_property(env, state, "visible", boolValue(env, component.visible()));
+            napi_set_named_property(env, state, "fitContent", boolValue(env, component.documentHeight > 0.0F));
+            napi_set_named_property(env, state, "scrollY", numberValue(env, component.nativeScrollY()));
+            napi_set_named_property(env, state, "background", numberValue(env, component.background));
+            napi_value html = nullptr;
+            napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
+            napi_set_named_property(env, state, "html", html);
+            napi_set_element(env, states, static_cast<uint32_t>(index), state);
         }
 
-        const auto& component = components.front();
-        napi_value state = nullptr;
-        napi_create_object(env, &state);
-        napi_set_named_property(env, state, "routeId",
-                                numberValue(env, static_cast<double>(application->currentRouteId())));
-        napi_set_named_property(env, state, "viewId", numberValue(env, component.viewId));
-        napi_set_named_property(env, state, "left", numberValue(env, component.bounds.left()));
-        napi_set_named_property(env, state, "top", numberValue(env, component.bounds.top()));
-        napi_set_named_property(env, state, "right", numberValue(env, component.bounds.right()));
-        napi_set_named_property(env, state, "bottom", numberValue(env, component.bounds.bottom()));
-        napi_set_named_property(env, state, "clipLeft", numberValue(env, component.clipBounds.left()));
-        napi_set_named_property(env, state, "clipTop", numberValue(env, component.clipBounds.top()));
-        napi_set_named_property(env, state, "clipRight", numberValue(env, component.clipBounds.right()));
-        napi_set_named_property(env, state, "clipBottom", numberValue(env, component.clipBounds.bottom()));
-        napi_set_named_property(env, state, "scrollY", numberValue(env, component.scrollY));
-        napi_value html = nullptr;
-        napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
-        napi_set_named_property(env, state, "html", html);
-
-        napi_get_named_property(env, host, "syncWebView", &callback);
-        const napi_status status = napi_call_function(env, host, callback, 1, &state, &result);
+        napi_get_named_property(env, host, "syncWebViews", &callback);
+        napi_value args[] = {numberValue(env, application->currentRouteId()), states};
+        const napi_status status = napi_call_function(env, host, callback, 2, args, &result);
         if (status != napi_ok) {
             OH_LOG_Print(LOG_APP, LOG_ERROR, kLogDomain, kLogTag,
-                         "syncWebView failed: %{public}d", static_cast<int>(status));
+                         "syncWebViews failed: %{public}d", static_cast<int>(status));
         }
     }
 };

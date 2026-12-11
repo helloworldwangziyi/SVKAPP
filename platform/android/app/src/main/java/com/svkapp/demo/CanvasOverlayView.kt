@@ -16,10 +16,6 @@ class CanvasOverlayView(context: Context) : View(context) {
         nativePointer = pointer
     }
 
-    fun requestFrame() {
-        if (nativePointer != 0L) invalidate()
-    }
-
     override fun onDraw(canvas: android.graphics.Canvas) {
         super.onDraw(canvas)
         if (nativePointer == 0L) return

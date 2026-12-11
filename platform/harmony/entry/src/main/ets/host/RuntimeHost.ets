@@ -1,45 +1,25 @@
 import svkNative from 'libsvkapp.so';
 
-export interface WebComponentState {
-  routeId: number;
-  viewId: number;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-  clipLeft: number;
-  clipTop: number;
-  clipRight: number;
-  clipBottom: number;
-  scrollY: number;
-  html: string;
-}
+import { WebComponentState } from './WebComponentHost';
 
 export class FrameHost {
   private frameCallback: () => void;
-  private syncWebCallback: (state: WebComponentState) => void;
-  private hideWebCallback: (routeId: number) => void;
+  private syncWebCallback: (routeId: number, states: WebComponentState[]) => void;
 
   constructor(
     frameCallback: () => void,
-    syncWebCallback: (state: WebComponentState) => void,
-    hideWebCallback: (routeId: number) => void,
+    syncWebCallback: (routeId: number, states: WebComponentState[]) => void,
   ) {
     this.frameCallback = frameCallback;
     this.syncWebCallback = syncWebCallback;
-    this.hideWebCallback = hideWebCallback;
   }
 
   requestFrame(): void {
     this.frameCallback();
   }
 
-  syncWebView(state: WebComponentState): void {
-    this.syncWebCallback(state);
-  }
-
-  hideWebView(routeId: number): void {
-    this.hideWebCallback(routeId);
+  syncWebViews(routeId: number, states: WebComponentState[]): void {
+    this.syncWebCallback(routeId, states);
   }
 }
 

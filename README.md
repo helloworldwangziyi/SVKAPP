@@ -13,7 +13,7 @@ SVKApp 是一个计划跨三个平台的全新 App 框架与示例工程。框�
 - Android：Kotlin Activity + JNI + Canvas 软件后端，输入和生命周期转发到 C++；真机已验证 A/B/C、状态恢复、菜单、分页、滚动、前后台及连续 20 次 A/B 往返。
 - 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复。
 
-当前已实现 Android、鸿蒙双端构建链路。双端资讯 WebView 原型均由 C++ 统一处理分页、Header 和纵向手势，再同步网页滚动位置；本地 HTML 不依赖网络。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
+当前已实现 Android、鸿蒙双端构建链路。C 页由 C++ 统一处理分页、Header 和纵向手势，双端宿主按同一帧的几何平移并裁剪本地资讯文档。其他 Scene 同样可以创建 `svk::WebView`，复用平台实例的创建和生命周期管理。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
 
 设计与实施文档：
 

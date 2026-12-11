@@ -1,6 +1,7 @@
 #include "demo_ids.h"
 #include "linked_scene.h"
 #include "svkapp/create_application.h"
+#include "svk/web_view.h"
 
 #include <cmath>
 #include <functional>
@@ -157,6 +158,12 @@ void testLinkedPagingScrollAndDrawer() {
 
     pointer(*application, PointerAction::Down, 200.0F, 700.0F, 3.0);
     pointer(*application, PointerAction::Move, 200.0F, 600.0F, 3.016);
+    application->render(canvas, 3.016);
+    CHECK(application->webComponents().size() == 1);
+    CHECK_NEAR(application->webComponents().front().bounds.height, webBounds.height, 0.001F);
+    CHECK_NEAR(application->webComponents().front().bounds.y, webBounds.y - 100.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().clipBounds.bottom(), 780.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().scrollY, 0.0F, 0.001F);
     pointer(*application, PointerAction::Move, 200.0F, 450.0F, 3.032);
     CHECK_NEAR(linked->outerOffset(), 170.0F, 0.001F);
     application->render(canvas, 3.032);
@@ -186,11 +193,36 @@ void testLinkedPagingScrollAndDrawer() {
 
     pointer(*application, PointerAction::Down, 40.0F, 600.0F, 4.0);
     pointer(*application, PointerAction::Move, 200.0F, 600.0F, 4.032);
+    application->render(canvas, 4.032);
+    CHECK(application->webComponents().size() == 1);
+    CHECK_NEAR(application->webComponents().front().bounds.x, 160.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().clipBounds.width, 240.0F, 0.001F);
+    const auto retainedScroll = application->webComponents().front().scrollY;
     pointer(*application, PointerAction::Up, 200.0F, 600.0F, 4.064);
     application->render(canvas, 4.30);
     CHECK(linked->selectedPage() == 0);
     CHECK_NEAR(linked->pageProgress(), 0.0F, 0.001F);
-    CHECK(application->webComponents().empty());
+    CHECK(application->webComponents().size() == 1);
+    CHECK(!application->webComponents().front().visible());
+
+    pointer(*application, PointerAction::Down, 320.0F, 600.0F, 4.4);
+    pointer(*application, PointerAction::Move, 160.0F, 600.0F, 4.432);
+    application->render(canvas, 4.432);
+    CHECK(application->webComponents().size() == 1);
+    CHECK_NEAR(application->webComponents().front().bounds.x, 240.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().scrollY, retainedScroll, 0.001F);
+    pointer(*application, PointerAction::Up, 160.0F, 600.0F, 4.464);
+    application->render(canvas, 4.70);
+    CHECK(linked->selectedPage() == 1);
+    pointer(*application, PointerAction::Down, 320.0F, 600.0F, 4.75);
+    pointer(*application, PointerAction::Move, 160.0F, 600.0F, 4.78);
+    application->render(canvas, 4.78);
+    CHECK(application->webComponents().size() == 1);
+    CHECK_NEAR(application->webComponents().front().bounds.x, -160.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().clipBounds.x, 0.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().clipBounds.width, 240.0F, 0.001F);
+    pointer(*application, PointerAction::Cancel, 160.0F, 600.0F, 4.81);
+    application->render(canvas, 4.999);
 
     click(*application, svkapp::demo_ids::linkedMenu, 5.0);
     application->render(canvas, 5.30);
@@ -208,26 +240,107 @@ void testWebComponentVisibility() {
     click(*application, svkapp::demo_ids::homeLinked, 1.0);
     Canvas canvas;
     application->render(canvas, 1.10);
-    CHECK(application->webComponents().empty());
+    CHECK(application->webComponents().size() == 1);
+    CHECK(!application->webComponents().front().visible());
 
     click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
     application->render(canvas, 2.30);
     CHECK(application->webComponents().size() == 1);
 
-    click(*application, svkapp::demo_ids::linkedMenu, 3.0);
     Canvas overlay;
+    application->render(canvas, 2.31, &overlay);
+    const auto webOnlyCommands = overlay.commands().size();
+    CHECK(webOnlyCommands > 0);
+    click(*application, svkapp::demo_ids::linkedMenu, 3.0);
     application->render(canvas, 3.30, &overlay);
     CHECK(application->webComponents().size() == 1);
-    CHECK(!overlay.commands().empty());
+    CHECK(overlay.commands().size() > webOnlyCommands);
     CHECK(application->handleBack());
     application->render(canvas, 3.60, &overlay);
     CHECK(application->webComponents().size() == 1);
-    CHECK(overlay.commands().empty());
+    CHECK(overlay.commands().size() == webOnlyCommands);
 
     CHECK(application->handleBack());
     application->render(canvas, 4.0);
     CHECK(application->activeScene()->name() == "home");
     CHECK(application->webComponents().empty());
+}
+
+void testReusableWebComponentLayout() {
+    svk::ViewGroup root(1);
+    root.layout({0.0F, 0.0F, 400.0F, 800.0F});
+    auto viewport = std::make_unique<svk::ViewGroup>(2);
+    auto* parent = viewport.get();
+    root.addChild(std::move(viewport));
+    parent->layout({25.0F, 220.0F, 350.0F, 500.0F});
+
+    auto document = std::make_unique<svk::WebView>(3, "<p>固定长度的本地内容</p>");
+    document->layout({100.0F, 190.0F, 350.0F, 540.0F});
+    document->setDocumentHeight(1200.0F);
+    document->setScrollOffset(900.0F);
+    document->setBackground(svk::Color::rgba(10, 20, 30));
+    parent->addChild(std::move(document));
+
+    auto native = std::make_unique<svk::WebView>(4, "<p>由系统 Web 排版的内容</p>");
+    native->layout({40.0F, 250.0F, 180.0F, 200.0F});
+    native->setScrollOffset(45.0F);
+    parent->addChild(std::move(native));
+
+    std::vector<svk::WebComponentDescriptor> components;
+    root.collectWebComponents(components, root.frame());
+    CHECK(components.size() == 2);
+    CHECK(components[0].viewId == 3);
+    CHECK(components[1].viewId == 4);
+    CHECK(components[0].visible());
+    CHECK_NEAR(components[0].renderBounds().top(), -470.0F, 0.001F);
+    CHECK_NEAR(components[0].renderBounds().height, 1200.0F, 0.001F);
+    CHECK_NEAR(components[0].clipBounds.top(), 220.0F, 0.001F);
+    CHECK_NEAR(components[0].clipBounds.right(), 375.0F, 0.001F);
+    CHECK_NEAR(components[0].nativeScrollY(), 0.0F, 0.001F);
+    CHECK(components[0].background == svk::Color::rgba(10, 20, 30).value);
+    CHECK_NEAR(components[1].renderBounds().top(), 250.0F, 0.001F);
+    CHECK_NEAR(components[1].nativeScrollY(), 45.0F, 0.001F);
+
+    parent->setVisible(false);
+    components.clear();
+    root.collectWebComponents(components, root.frame());
+    CHECK(components.size() == 2);
+    CHECK(!components[0].visible());
+    CHECK(!components[1].visible());
+}
+
+void testWebScrollReversalAndFling() {
+    auto application = makeApplication();
+    Canvas canvas;
+    Canvas overlay;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+    click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
+    application->render(canvas, 2.30);
+
+    pointer(*application, PointerAction::Down, 200.0F, 730.0F, 3.0);
+    pointer(*application, PointerAction::Move, 200.0F, 180.0F, 3.2);
+    pointer(*application, PointerAction::Up, 200.0F, 180.0F, 3.4);
+    CHECK(!application->render(canvas, 3.45));
+
+    pointer(*application, PointerAction::Down, 200.0F, 730.0F, 4.0);
+    pointer(*application, PointerAction::Move, 200.0F, 60.0F, 4.2);
+    application->render(canvas, 4.2, &overlay);
+    CHECK(application->webComponents().size() == 1);
+    const float bottom = application->webComponents().front().scrollY;
+    CHECK_NEAR(bottom, 950.0F, 0.001F);
+    CHECK(!overlay.commands().empty());
+
+    pointer(*application, PointerAction::Move, 200.0F, 95.0F, 4.23);
+    application->render(canvas, 4.23, &overlay);
+    CHECK_NEAR(application->webComponents().front().scrollY, bottom - 35.0F, 0.001F);
+    CHECK(!overlay.commands().empty());
+    pointer(*application, PointerAction::Up, 200.0F, 95.0F, 4.24);
+    CHECK(application->render(canvas, 4.24));
+    for (int frame = 1; frame <= 15; ++frame) {
+        CHECK(application->render(canvas, 4.24 + frame / 60.0));
+    }
+    CHECK(application->webComponents().front().scrollY < bottom - 120.0F);
 }
 
 void testLifecycleCancelsInput() {
@@ -249,6 +362,8 @@ int main() {
         {"Navigation and state restore", testNavigationAndStateRestore},
         {"Linked paging scroll and drawer", testLinkedPagingScrollAndDrawer},
         {"Web component visibility", testWebComponentVisibility},
+        {"Reusable Web component layout", testReusableWebComponentLayout},
+        {"Web scroll reversal and fling", testWebScrollReversalAndFling},
         {"Lifecycle cancels input", testLifecycleCancelsInput},
     };
     int failed = 0;

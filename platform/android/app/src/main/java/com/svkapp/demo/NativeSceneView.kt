@@ -1,7 +1,6 @@
 package com.svkapp.demo
 
 import android.content.Context
-import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 
@@ -38,10 +37,6 @@ class NativeSceneView(context: Context) : View(context) {
         updateViewport()
     }
 
-    fun requestFrame() {
-        if (!destroyed) invalidate()
-    }
-
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
         updateViewport()
@@ -64,12 +59,11 @@ class NativeSceneView(context: Context) : View(context) {
         super.onDraw(canvas)
         if (destroyed || nativePointer == 0L) return
         renderer.begin(canvas)
-        val needsFrame = try {
-            NativeBridge.nativeRender(nativePointer, renderer, SystemClock.uptimeMillis() / 1000.0)
+        try {
+            NativeBridge.nativeRender(nativePointer, renderer)
         } finally {
             renderer.end()
         }
-        if (needsFrame) requestFrame()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -133,10 +127,7 @@ class NativeSceneView(context: Context) : View(context) {
     }
 
     fun onHostResume() {
-        if (!destroyed) {
-            NativeBridge.nativeOnResume(nativePointer)
-            requestFrame()
-        }
+        if (!destroyed) NativeBridge.nativeOnResume(nativePointer)
     }
 
     fun destroy() {

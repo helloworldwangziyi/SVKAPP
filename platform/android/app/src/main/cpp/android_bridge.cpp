@@ -74,26 +74,24 @@ struct AndroidHost {
     void syncWebComponents(JNIEnv* env) {
         if (application == nullptr || view == nullptr) return;
         jclass type = env->GetObjectClass(view);
-        const auto& components = application->webComponents();
-        if (components.empty()) {
-            jmethodID hide = env->GetMethodID(type, "hideWebView", "(J)V");
-            if (hide != nullptr) {
-                env->CallVoidMethod(view, hide, static_cast<jlong>(application->currentRouteId()));
+        jmethodID begin = env->GetMethodID(type, "beginWebFrame", "(J)V");
+        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JFFFFFFFFLjava/lang/String;FI)V");
+        jmethodID end = env->GetMethodID(type, "endWebFrame", "()V");
+        if (begin != nullptr && sync != nullptr && end != nullptr && !env->ExceptionCheck()) {
+            env->CallVoidMethod(view, begin, static_cast<jlong>(application->currentRouteId()));
+            for (const auto& component : application->webComponents()) {
+                if (env->ExceptionCheck()) break;
+                const auto bounds = component.renderBounds();
+                const auto& clip = component.clipBounds;
+                jstring html = env->NewStringUTF(component.html.c_str());
+                if (html == nullptr) break;
+                env->CallVoidMethod(view, sync, static_cast<jlong>(component.viewId),
+                                    bounds.x, bounds.y, bounds.width, bounds.height,
+                                    clip.left(), clip.top(), clip.right(), clip.bottom(),
+                                    html, component.nativeScrollY(), static_cast<jint>(component.background));
+                env->DeleteLocalRef(html);
             }
-        } else {
-            jmethodID sync = env->GetMethodID(
-                type, "syncWebView", "(JJFFFFFFFFLjava/lang/String;F)V");
-            const auto& component = components.front();
-            jstring html = env->NewStringUTF(component.html.c_str());
-            if (sync != nullptr) {
-                env->CallVoidMethod(
-                    view, sync, static_cast<jlong>(application->currentRouteId()),
-                    static_cast<jlong>(component.viewId), component.bounds.left(), component.bounds.top(),
-                    component.bounds.right(), component.bounds.bottom(), component.clipBounds.left(),
-                    component.clipBounds.top(), component.clipBounds.right(), component.clipBounds.bottom(),
-                    html, component.scrollY);
-            }
-            env->DeleteLocalRef(html);
+            if (!env->ExceptionCheck()) env->CallVoidMethod(view, end);
         }
         env->DeleteLocalRef(type);
         if (env->ExceptionCheck()) {
@@ -252,15 +250,21 @@ Java_com_svkapp_demo_NativeBridge_nativeHandleBack(JNIEnv*, jclass, jlong pointe
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_svkapp_demo_NativeBridge_nativeRender(
-    JNIEnv* env, jclass, jlong pointer, jobject renderer, jdouble timeSeconds) {
+Java_com_svkapp_demo_NativeBridge_nativePrepareFrame(
+    JNIEnv* env, jclass, jlong pointer, jdouble timeSeconds) {
     auto* value = host(pointer);
     if (value == nullptr) return JNI_FALSE;
     const bool needsFrame = value->application->render(value->canvas, timeSeconds, &value->overlayCanvas);
     value->logRoute("render");
-    if (!drawCanvas(env, renderer, value->canvas)) return JNI_FALSE;
     value->syncWebComponents(env);
     return needsFrame ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_svkapp_demo_NativeBridge_nativeRender(JNIEnv* env, jclass, jlong pointer, jobject renderer) {
+    auto* value = host(pointer);
+    if (value == nullptr) return JNI_FALSE;
+    return drawCanvas(env, renderer, value->canvas) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

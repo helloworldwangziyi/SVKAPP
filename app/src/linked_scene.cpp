@@ -29,6 +29,10 @@ using svk::TextAlign;
 using svk::TextView;
 
 constexpr int kPageCount = 3;
+constexpr int kNewsPage = 1;
+// Demo 的内容高度以逻辑像素计，包含 64 的页首、28 张卡片及间距、24 的底部留白。
+// 调整 makeNewsHtml() 或自绘列表的条目尺寸时，同步更新这里，滚动上限和滚动条都使用它。
+constexpr float kDocumentHeight = 64.0F + 28.0F * 54.0F + 24.0F;
 
 float easeOutCubic(float value) {
     const float inverse = 1.0F - value;
@@ -68,6 +72,7 @@ body { color: #2a3140; font-family: sans-serif; }
 
 } // namespace
 
+// C 页在 UI 线程维护手势和动画。布局据此发布几何与 Web 组件描述，绘制读取同一帧状态。
 class LinkedView final : public svk::ViewGroup {
 public:
     LinkedView(float density, std::function<void()> onBack)
@@ -81,8 +86,11 @@ public:
             3010, [this](Canvas& canvas, const Rect& bounds) { drawHeader(canvas, bounds); })));
         content_ = static_cast<RenderView*>(&addChild(std::make_unique<RenderView>(
             3011, [this](Canvas& canvas, const Rect& bounds) { drawContent(canvas, bounds); })));
-        newsWeb_ = static_cast<svk::WebView*>(&addChild(
+        webViewport_ = static_cast<svk::ViewGroup*>(&addChild(std::make_unique<svk::ViewGroup>(3015)));
+        newsWeb_ = static_cast<svk::WebView*>(&webViewport_->addChild(
             std::make_unique<svk::WebView>(demo_ids::linkedNewsWeb, makeNewsHtml())));
+        newsWeb_->setDocumentHeight(kDocumentHeight * density_);
+        newsWeb_->setBackground(Color::rgba(248, 240, 231));
         topBar_ = static_cast<RenderView*>(&addChild(std::make_unique<RenderView>(
             3014, [](Canvas& canvas, const Rect& bounds) {
                 canvas.drawRect(bounds, Color::rgba(252, 252, 255));
@@ -122,6 +130,7 @@ public:
         return measuredSize_;
     }
 
+    // frame 由 Application 按安全区约束提供。这里派生几何，并在视口变化时校正滚动边界。
     void layout(const Rect& frame) override {
         View::layout(frame);
         outerOffset_ = svk::clamp(outerOffset_, 0.0F, maxOuterOffset());
@@ -129,6 +138,7 @@ public:
         const float headerHeight = 170.0F * density_;
         const float tabHeight = 50.0F * density_;
         const float drawerWidth = frame_.width * 0.34F;
+        // 抽屉展开时带动正文和 Tab 左移，固定顶栏仍留在安全区原位。
         const float mainShift = -drawerWidth * drawerProgress_ * 0.20F;
         topBarFrame_ = Rect{frame_.x, frame_.y, frame_.width, topHeight};
         headerFrame_ = Rect{
@@ -146,8 +156,15 @@ public:
         };
         header_->layout(headerFrame_);
         content_->layout(contentFrame_);
-        newsWeb_->layout(showsNewsWeb() ? contentFrame_ : Rect{});
-        newsWeb_->setScrollOffset(contentOffsets_[1]);
+        // 父容器提供当前可见裁剪，子节点提供随分页移动的完整位置。
+        // Header 收缩时，描述中的 Web 视口高度仍取完全收起时的高度。
+        webViewport_->layout(contentFrame_);
+        newsWeb_->layout(Rect{pageLeft(contentFrame_, kNewsPage), contentFrame_.y,
+                              contentFrame_.width, scrollViewportHeight()});
+        for (auto& offset : contentOffsets_) {
+            offset = svk::clamp(offset, 0.0F, maxContentOffset());
+        }
+        newsWeb_->setScrollOffset(contentOffsets_[kNewsPage]);
         topBar_->layout(topBarFrame_);
         title_->layout(Rect{
             topBarFrame_.x + 82.0F * density_,
@@ -168,17 +185,17 @@ public:
                 tabFrame_.height - 10.0F * density_,
             });
         }
-        for (int index = 0; index < kPageCount; ++index) {
-            contentOffsets_[index] = svk::clamp(contentOffsets_[index], 0.0F, maxContentOffset(index));
-        }
     }
 
     void draw(Canvas& canvas) const override {
         ViewGroup::draw(canvas);
     }
 
+    // 在系统 Web 组件上方追加绘制指令。滚动条先画，抽屉遮罩和菜单因此可以覆盖它。
     void drawOverlay(Canvas& canvas) const {
-        if (!visible() || drawerProgress_ <= 0.0001F) return;
+        if (!visible()) return;
+        drawNewsScrollbar(canvas);
+        if (drawerProgress_ <= 0.0001F) return;
         const float drawerWidth = frame_.width * 0.34F;
         const float drawerLeft = frame_.right() - drawerWidth * drawerProgress_;
         const Rect body{frame_.x, topBarFrame_.bottom(), frame_.width,
@@ -201,6 +218,7 @@ public:
         }
     }
 
+    // point 使用 Scene 坐标。抽屉打开时由根节点接管顶栏下方的按下，避免事件落入背景按钮。
     svk::View* hitTest(Point point) override {
         if (!visible() || !interactive() || !frame_.contains(point)) return nullptr;
         if (drawerProgress_ > 0.0001F && point.y >= topBarFrame_.bottom()) return this;
@@ -209,6 +227,8 @@ public:
 
     bool acceptsInput() const override { return true; }
 
+    // InputDispatcher 在按下时确定接收者，之后把同一指针的事件交给原接收者。
+    // 根节点在按下时返回 false 表示拒绝这一段手势。
     bool onPointerEvent(const PointerEvent& event) override {
         clockSeconds_ = event.timeSeconds;
         switch (event.action) {
@@ -224,21 +244,26 @@ public:
         return false;
     }
 
+    // 由 Scene 在当前帧布局前调用。timeSeconds 与输入事件共用宿主的秒时钟。
     void advance(double timeSeconds) {
         clockSeconds_ = timeSeconds;
         if (pageAnimation_) {
             const float t = svk::clamp(static_cast<float>((timeSeconds - pageStartTime_) / 0.18), 0.0F, 1.0F);
-            pageProgress_ = pageStart_ + (pageTarget_ - pageStart_) * easeOutCubic(t);
+            pageProgress_ = t >= 1.0F ? static_cast<float>(currentPage_) :
+                pageStart_ + (static_cast<float>(currentPage_) - pageStart_) * easeOutCubic(t);
             if (t >= 1.0F) pageAnimation_ = false;
             markDirty(DirtyLayout | DirtyPaint);
         }
-        if (flingActive_) {
+        // 相同时间戳不消耗惯性。限制单帧积分步长，避免慢帧把内容一下带出太远。
+        if (flingActive_ && timeSeconds > flingLastTime_) {
             const float dt = svk::clamp(static_cast<float>(timeSeconds - flingLastTime_), 0.0F, 0.05F);
-            const float previous = totalOffset();
-            applyTotal(previous + flingVelocity_ * dt);
-            flingVelocity_ *= std::exp(-5.0F * dt);
+            // 资讯页用更慢的指数衰减。按衰减曲线积分位移，避免刷新率改变滑行距离。
+            const float decay = currentPage_ == kNewsPage ? 3.0F : 5.0F;
+            const float factor = std::exp(-decay * dt);
+            const bool moved = scrollBy(flingVelocity_ * (1.0F - factor) / decay);
+            flingVelocity_ *= factor;
             flingLastTime_ = timeSeconds;
-            if (std::abs(flingVelocity_) < 20.0F * density_ || totalOffset() == previous) {
+            if (std::abs(flingVelocity_) < 20.0F * density_ || !moved) {
                 flingActive_ = false;
             }
         }
@@ -254,6 +279,7 @@ public:
         return pageAnimation_ || drawerAnimation_ || flingActive_;
     }
 
+    // Scene 暂停时结束手势和惯性，分页与抽屉收束到已选目标，保留当前滚动位置。
     void cancelMotion() {
         gesture_ = Gesture::None;
         flingActive_ = false;
@@ -283,22 +309,39 @@ private:
     enum class Gesture { None, Undecided, Horizontal, Vertical, Drawer };
 
     float maxOuterOffset() const { return 170.0F * density_; }
-    bool showsNewsWeb() const {
-        return std::abs(pageProgress_ - 1.0F) < 0.0001F;
-    }
-    float totalOffset() const { return outerOffset_ + contentOffsets_[currentPage_]; }
     float drawerLeft() const { return frame_.right() - frame_.width * 0.34F * drawerProgress_; }
 
-    float maxContentOffset(int) const {
-        const float contentHeight = (64.0F + 28.0F * 54.0F + 24.0F) * density_;
-        return std::max(0.0F, contentHeight - contentFrame_.height);
+    // bounds 是分页容器在 Scene 内的位置。自绘页和 Web 页用同一公式定位，整数页正好居中。
+    float pageLeft(const Rect& bounds, int page) const {
+        return bounds.x + (static_cast<float>(page) - pageProgress_) * bounds.width;
     }
 
-    void applyTotal(float total) {
-        outerOffset_ = svk::clamp(total, 0.0F, maxOuterOffset());
-        contentOffsets_[currentPage_] = svk::clamp(
-            total - maxOuterOffset(), 0.0F, maxContentOffset(currentPage_));
+    // Header 完全收起时的内容高度。页内滚动上限与此高度关联，收起途中不会变化。
+    float scrollViewportHeight() const {
+        return std::max(0.0F, frame_.bottom() - topBarFrame_.bottom() - tabFrame_.height);
+    }
+
+    float maxContentOffset() const {
+        return std::max(0.0F, kDocumentHeight * density_ - scrollViewportHeight());
+    }
+
+    // delta 是本段滚动的物理像素位移，手指上滑为正。上滑先收 Header，剩余量交给当前页。
+    // 下滑先把当前页滚回顶部，再展开 Header。边界外的位移丢弃，触底后反向可立即滚动。
+    // 两层偏移都未改变时返回 false，惯性据此停在边界。
+    bool scrollBy(float delta) {
+        const float previousOuter = outerOffset_;
+        float& inner = contentOffsets_[currentPage_];
+        const float previousInner = inner;
+        if (delta > 0.0F) {
+            outerOffset_ = std::min(maxOuterOffset(), previousOuter + delta);
+            inner = std::min(maxContentOffset(), previousInner + (delta - (outerOffset_ - previousOuter)));
+        } else {
+            inner = std::max(0.0F, previousInner + delta);
+            outerOffset_ = std::max(0.0F, previousOuter + (delta - (inner - previousInner)));
+        }
+        if (outerOffset_ == previousOuter && inner == previousInner) return false;
         markDirty(DirtyLayout | DirtyPaint);
+        return true;
     }
 
     bool onDown(const PointerEvent& event) {
@@ -311,8 +354,6 @@ private:
         lastEventTime_ = event.timeSeconds;
         startInContent_ = contentFrame_.contains(event.position);
         startPageProgress_ = pageProgress_;
-        startOuterOffset_ = outerOffset_;
-        startContentOffset_ = contentOffsets_[currentPage_];
         horizontalVelocity_ = 0.0F;
         verticalVelocity_ = 0.0F;
         if (drawerProgress_ > 0.0001F) gesture_ = Gesture::Drawer;
@@ -323,23 +364,29 @@ private:
         if (gesture_ == Gesture::None || gesture_ == Gesture::Drawer) return true;
         const float dx = event.position.x - start_.x;
         const float dy = event.position.y - start_.y;
+        // 超过阈值才锁定方向，且只有从正文按下才能进入横向分页。
         if (gesture_ == Gesture::Undecided) {
             if (std::abs(dx) < 8.0F * density_ && std::abs(dy) < 8.0F * density_) return true;
             gesture_ = startInContent_ && std::abs(dx) > std::abs(dy) ? Gesture::Horizontal : Gesture::Vertical;
         }
-        const float dt = static_cast<float>(event.timeSeconds - lastTime(event));
+        // 横向从按下位置计算总位移，纵向消费相邻采样的增量，避免反向拖动时补偿越界距离。
+        const float verticalDelta = last_.y - event.position.y;
+        const float dt = static_cast<float>(event.timeSeconds - lastEventTime_);
         if (dt > 0.0001F) {
             const float vx = (event.position.x - last_.x) / dt;
-            const float vy = -(event.position.y - last_.y) / dt;
+            const float vy = verticalDelta / dt;
             horizontalVelocity_ = horizontalVelocity_ * 0.65F + vx * 0.35F;
-            verticalVelocity_ = verticalVelocity_ * 0.65F + vy * 0.35F;
+            // 纵向速度按采样间隔平滑，反向后丢弃旧方向的速度，避免抬手时向旧方向滑行。
+            const float weight = std::exp(-dt / 0.04F);
+            if (vy * verticalVelocity_ < 0.0F) verticalVelocity_ = 0.0F;
+            verticalVelocity_ = verticalVelocity_ * weight + vy * (1.0F - weight);
         }
         if (gesture_ == Gesture::Horizontal && contentFrame_.width > 0.0F) {
             pageProgress_ = svk::clamp(startPageProgress_ - dx / contentFrame_.width,
                                        0.0F, static_cast<float>(kPageCount - 1));
             markDirty(DirtyLayout | DirtyPaint);
         } else if (gesture_ == Gesture::Vertical) {
-            applyTotal(startOuterOffset_ + startContentOffset_ - dy);
+            scrollBy(verticalDelta);
         }
         last_ = event.position;
         lastEventTime_ = event.timeSeconds;
@@ -354,6 +401,7 @@ private:
             return true;
         }
         if (completed == Gesture::Horizontal) {
+            // 用当前速度外推短距离，再选择最近整数页，让短促快滑也能切页。
             float predicted = pageProgress_;
             if (contentFrame_.width > 0.0F) {
                 predicted -= horizontalVelocity_ * 0.12F / contentFrame_.width;
@@ -361,8 +409,14 @@ private:
             const int target = static_cast<int>(std::lround(svk::clamp(
                 predicted, 0.0F, static_cast<float>(kPageCount - 1))));
             animateToPage(target, event.timeSeconds);
-        } else if (completed == Gesture::Vertical && std::abs(verticalVelocity_) > 120.0F * density_) {
-            flingVelocity_ = verticalVelocity_;
+            return true;
+        }
+        if (pageProgress_ != static_cast<float>(currentPage_)) animateToPage(currentPage_, event.timeSeconds);
+        // 停住一段时间再抬手视作结束拖动。资讯页另外限制初速，避免短时间的高速度样本造成跳动。
+        if (completed == Gesture::Vertical && event.timeSeconds - lastEventTime_ <= 0.10 &&
+            std::abs(verticalVelocity_) > 120.0F * density_) {
+            const float limit = 4500.0F * density_;
+            flingVelocity_ = currentPage_ == kNewsPage ? svk::clamp(verticalVelocity_, -limit, limit) : verticalVelocity_;
             flingLastTime_ = event.timeSeconds;
             flingActive_ = true;
             markDirty(DirtyLayout | DirtyPaint);
@@ -370,29 +424,30 @@ private:
         return true;
     }
 
+    // 取消横拖时就近收束，其余情况恢复被按下打断的切页。取消不启动惯性。
     bool onCancel(const PointerEvent&) {
         if (gesture_ == Gesture::Horizontal) {
             animateToPage(static_cast<int>(std::lround(pageProgress_)), clockSeconds_);
+        } else if (!pageAnimation_ && pageProgress_ != static_cast<float>(currentPage_)) {
+            animateToPage(currentPage_, clockSeconds_);
         }
         gesture_ = Gesture::None;
         verticalVelocity_ = 0.0F;
         return true;
     }
 
-    double lastTime(const PointerEvent& event) const {
-        return lastEventTime_ > 0.0 ? lastEventTime_ : event.timeSeconds - 0.016;
-    }
-
+    // Tab 点击和横拖结束都从这里提交目标页。先更新选中态，再从当前画面位置开始过渡。
     void animateToPage(int page, double timeSeconds) {
         currentPage_ = std::max(0, std::min(page, kPageCount - 1));
+        flingActive_ = false;
         pageStart_ = pageProgress_;
-        pageTarget_ = static_cast<float>(currentPage_);
         pageStartTime_ = timeSeconds;
-        pageAnimation_ = true;
+        pageAnimation_ = pageStart_ != static_cast<float>(currentPage_);
         updateTabStyles();
         markDirty(DirtyLayout | DirtyPaint);
     }
 
+    // 打开或关闭都从当前进度起步，允许动画中反转。抽屉接管后结束正文拖动和惯性。
     void animateDrawer(bool open, double timeSeconds) {
         drawerStart_ = drawerProgress_;
         drawerTarget_ = open ? 1.0F : 0.0F;
@@ -437,19 +492,11 @@ private:
         static const std::array<const char*, kPageCount> names{"行情视图", "资讯视图", "自选视图"};
         canvas.pushClip(bounds);
         for (int page = 0; page < kPageCount; ++page) {
-            const float left = bounds.x + (static_cast<float>(page) - pageProgress_) * bounds.width;
+            const float left = pageLeft(bounds, page);
             const Rect pageBounds{left, bounds.y, bounds.width, bounds.height};
             if (pageBounds.right() < bounds.left() || pageBounds.left() > bounds.right()) continue;
             canvas.drawRect(pageBounds, colors[page]);
-            if (page == 1) {
-                if (!showsNewsWeb()) {
-                    canvas.drawText(Rect{left + 20.0F * density_, bounds.y + 12.0F * density_,
-                                         bounds.width - 40.0F * density_, 42.0F * density_},
-                                    "资讯 WebView", Color::rgba(42, 49, 64), 20.0F * density_,
-                                    TextAlign::Left, true);
-                }
-                continue;
-            }
+            if (page == kNewsPage) continue;
             canvas.drawText(Rect{left + 20.0F * density_, bounds.y + 12.0F * density_,
                                  bounds.width - 40.0F * density_, 42.0F * density_},
                             names[page], Color::rgba(42, 49, 64), 20.0F * density_, TextAlign::Left, true);
@@ -469,45 +516,81 @@ private:
         canvas.popClip();
     }
 
+    // 滑块的位置按资讯页滚动比例计算，高度随当前可见范围变化。
+    // 滑块贴着 Web 页右边缘，并按正文裁剪，横滑时与网页一起进出视口。
+    void drawNewsScrollbar(Canvas& canvas) const {
+        const Rect& web = newsWeb_->frame();
+        const float range = maxContentOffset();
+        const float inset = 4.0F * density_;
+        const float trackHeight = contentFrame_.height - 2.0F * inset;
+        if (range <= 0.0F || trackHeight <= 0.0F || web.empty() ||
+            web.left() >= contentFrame_.right() || web.right() <= contentFrame_.left()) return;
+        const float thumbHeight = std::min(trackHeight, std::max(18.0F * density_,
+            trackHeight * contentFrame_.height / (kDocumentHeight * density_)));
+        const float y = contentFrame_.top() + inset +
+            (trackHeight - thumbHeight) * contentOffsets_[kNewsPage] / range;
+        canvas.pushClip(frame_);
+        canvas.pushClip(contentFrame_);
+        canvas.drawRect(Rect{web.right() - inset - 3.0F * density_, y, 3.0F * density_, thumbHeight},
+                        Color::rgba(83, 70, 58, 125), 1.5F * density_);
+        canvas.popClip();
+        canvas.popClip();
+    }
+
+    // 逻辑尺寸乘 density_ 后进入物理像素坐标系。下列节点指针借自 ViewGroup 持有的子树。
     float density_;
     RenderView* header_ = nullptr;
     RenderView* content_ = nullptr;
+    // webViewport_ 对应正文裁剪区，newsWeb_ 是随资讯页移动的平台组件描述节点。
+    svk::ViewGroup* webViewport_ = nullptr;
     svk::WebView* newsWeb_ = nullptr;
     RenderView* topBar_ = nullptr;
     TextView* title_ = nullptr;
     std::array<Button*, kPageCount> tabs_{};
     Button* back_ = nullptr;
     Button* menu_ = nullptr;
+
+    // 最近一轮布局产出的 Scene 坐标，供命中、绘制和平台组件裁剪共用。
     Rect topBarFrame_;
     Rect headerFrame_;
     Rect tabFrame_;
     Rect contentFrame_;
+
+    // Header 收缩量由各页共享。页内偏移各自保存，切回时恢复，单位均为物理像素。
     std::array<float, kPageCount> contentOffsets_{};
+    // currentPage_ 是已选中的目标页。pageProgress_ 是画面位置，可落在两个整数页之间。
     int currentPage_ = 0;
     float pageProgress_ = 0.0F;
     float outerOffset_ = 0.0F;
+    // 0 为关闭，1 为完全打开。布局、遮罩和命中共用当前进度。
     float drawerProgress_ = 0.0F;
+
+    // 一次手势只锁定一种归属。start_ 用于方向判定和横拖，last_ 用于增量与速度采样。
     Gesture gesture_ = Gesture::None;
     Point start_;
     Point last_;
+    // 按下时记录正文命中和分页位置，之后即使正文移动也沿用这份起点。
     bool startInContent_ = false;
     float startPageProgress_ = 0.0F;
-    float startOuterOffset_ = 0.0F;
-    float startContentOffset_ = 0.0F;
+    // 速度用物理像素每秒。横向向右为正，纵向以手指向上为正。
     float horizontalVelocity_ = 0.0F;
     float verticalVelocity_ = 0.0F;
     double lastEventTime_ = 0.0;
+
+    // 分页从 pageStart_ 动画到 currentPage_，起始时间为宿主时钟的秒数。
     bool pageAnimation_ = false;
     float pageStart_ = 0.0F;
-    float pageTarget_ = 0.0F;
     double pageStartTime_ = 0.0;
+    // flingVelocity_ 是上一帧衰减后的纵向速度，flingLastTime_ 是积分到的时间。
     bool flingActive_ = false;
     float flingVelocity_ = 0.0F;
     double flingLastTime_ = 0.0;
+    // 抽屉动画从当前进度起步，drawerTarget_ 固定为 0 或 1。
     bool drawerAnimation_ = false;
     float drawerStart_ = 0.0F;
     float drawerTarget_ = 0.0F;
     double drawerStartTime_ = 0.0;
+    // 最近一次帧或输入的时间，供不带时间参数的按钮及返回回调使用。
     double clockSeconds_ = 0.0;
 };
 
