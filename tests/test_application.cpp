@@ -1,4 +1,5 @@
 #include "demo_ids.h"
+#include "demo_urls.h"
 #include "linked_scene.h"
 #include "svkapp/create_application.h"
 #include "svk/web_view.h"
@@ -174,7 +175,8 @@ void testLinkedPagingScrollAndDrawer() {
     CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
     CHECK(application->webComponents().size() == 2);
     CHECK(application->webComponents().front().viewId == svkapp::demo_ids::linkedNewsWeb);
-    CHECK(application->webComponents().front().html.find("本地 HTML") != std::string::npos);
+    CHECK(application->webComponents().front().url == svkapp::demo::kSn2701RankUrl);
+    CHECK(application->webComponents().front().html.empty());
     const auto webBounds = application->webComponents().front().bounds;
     const auto webFrame = application->findView(svkapp::demo_ids::linkedNewsWeb)->frame();
     CHECK_NEAR(webBounds.x, webFrame.x, 0.001F);
@@ -259,6 +261,55 @@ void testLinkedPagingScrollAndDrawer() {
     CHECK_NEAR(linked->drawerProgress(), 0.0F, 0.001F);
     CHECK(application->handleBack());
     CHECK(application->activeScene()->name() == "home");
+}
+
+void testHorizontalPagingDoesNotSkip() {
+    auto application = makeApplication();
+    Canvas canvas;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+    revealLinked(*application, 1.20);
+    auto* linked = dynamic_cast<svkapp::LinkedScene*>(application->activeScene());
+    CHECK(linked != nullptr);
+
+    pointer(*application, PointerAction::Down, 360.0F, 600.0F, 2.0);
+    pointer(*application, PointerAction::Move, 40.0F, 600.0F, 2.016);
+    pointer(*application, PointerAction::Up, 40.0F, 600.0F, 2.032);
+    CHECK(linked->selectedPage() == 1);
+    application->render(canvas, 2.30);
+    CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+
+    click(*application, svkapp::demo_ids::linkedTabBase + 2, 3.0);
+    application->render(canvas, 3.30);
+    CHECK(linked->selectedPage() == 2);
+    pointer(*application, PointerAction::Down, 40.0F, 600.0F, 4.0);
+    pointer(*application, PointerAction::Move, 360.0F, 600.0F, 4.016);
+    pointer(*application, PointerAction::Up, 360.0F, 600.0F, 4.032);
+    CHECK(linked->selectedPage() == 1);
+    application->render(canvas, 4.30);
+    CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+}
+
+void testWebSourceSwitching() {
+    svk::WebView web(1, "<p>本地内容</p>");
+    web.layout({0.0F, 0.0F, 320.0F, 480.0F});
+    std::vector<svk::WebComponentDescriptor> components;
+    web.collectWebComponents(components, web.frame());
+    CHECK(components.size() == 1);
+    CHECK(components.front().html == "<p>本地内容</p>");
+    CHECK(components.front().url.empty());
+
+    web.setUrl(svkapp::demo::kSn2701RankUrl);
+    components.clear();
+    web.collectWebComponents(components, web.frame());
+    CHECK(components.front().html.empty());
+    CHECK(components.front().url == svkapp::demo::kSn2701RankUrl);
+
+    web.setHtml("<p>恢复本地</p>");
+    components.clear();
+    web.collectWebComponents(components, web.frame());
+    CHECK(components.front().html == "<p>恢复本地</p>");
+    CHECK(components.front().url.empty());
 }
 
 void testWebComponentVisibility() {
@@ -429,7 +480,9 @@ void testDualWebNavigationAndLayout() {
     CHECK(application->webComponents()[1].viewId == svkapp::demo_ids::dualWebRight);
     CHECK(application->webComponents()[0].visible());
     CHECK(application->webComponents()[1].visible());
-    CHECK(application->webComponents()[0].html.find("左侧 WebView") != std::string::npos);
+    CHECK(application->webComponents()[0].url == svkapp::demo::kSn2701RankUrl);
+    CHECK(application->webComponents()[0].html.empty());
+    CHECK(application->webComponents()[1].url.empty());
     CHECK(application->webComponents()[1].html.find("右侧 WebView") != std::string::npos);
 
     click(*application, svkapp::demo_ids::dualWebBack, 4.0);
@@ -470,6 +523,8 @@ int main() {
         {"Button cancel and multi pointer", testButtonCancelAndMultiPointer},
         {"Navigation and state restore", testNavigationAndStateRestore},
         {"Linked paging scroll and drawer", testLinkedPagingScrollAndDrawer},
+        {"Horizontal paging does not skip", testHorizontalPagingDoesNotSkip},
+        {"Web source switching", testWebSourceSwitching},
         {"Web component visibility", testWebComponentVisibility},
         {"Reusable Web component layout", testReusableWebComponentLayout},
         {"Web scroll reversal and fling", testWebScrollReversalAndFling},

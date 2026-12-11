@@ -9,9 +9,21 @@ WebView::WebView(ViewId id, std::string html) : View(id), html_(std::move(html))
     markDirty(DirtyPlatform);
 }
 
+WebView::WebView(ViewId id, WebUrl url) : View(id), url_(std::move(url.value)) {
+    markDirty(DirtyPlatform);
+}
+
 void WebView::setHtml(std::string html) {
-    if (html_ == html) return;
+    if (url_.empty() && html_ == html) return;
+    url_.clear();
     html_ = std::move(html);
+    markDirty(DirtyPlatform | DirtyPaint);
+}
+
+void WebView::setUrl(std::string url) {
+    if (html_.empty() && url_ == url) return;
+    html_.clear();
+    url_ = std::move(url);
     markDirty(DirtyPlatform | DirtyPaint);
 }
 
@@ -43,7 +55,7 @@ void WebView::collectWebComponents(std::vector<WebComponentDescriptor>& componen
         ? std::min(scrollOffset_, std::max(0.0F, documentHeight_ - frame().height))
         : scrollOffset_;
     components.push_back(WebComponentDescriptor{
-        id(), frame(), visibleBounds, offset, html_, documentHeight_, background_.value});
+        id(), frame(), visibleBounds, offset, html_, documentHeight_, background_.value, url_});
 }
 
 } // namespace svk

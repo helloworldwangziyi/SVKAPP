@@ -1,6 +1,7 @@
 #include "dual_web_scene.h"
 
 #include "demo_ids.h"
+#include "demo_urls.h"
 
 #include "svk/web_view.h"
 
@@ -68,8 +69,7 @@ public:
         background_ = Color::rgba(246, 248, 253);
 
         leftWeb_ = static_cast<svk::WebView*>(&addChild(std::make_unique<svk::WebView>(
-            demo_ids::dualWebLeft,
-            makePanelHtml("左侧 WebView", "左侧条目", "#315f9d", "#edf3fb"))));
+            demo_ids::dualWebLeft, svk::WebUrl{demo::kSn2701RankUrl})));
         leftWeb_->setDocumentHeight(kPanelDocumentHeight * density_);
         leftWeb_->setBackground(Color::rgba(237, 243, 251));
         rightWeb_ = static_cast<svk::WebView*>(&addChild(std::make_unique<svk::WebView>(

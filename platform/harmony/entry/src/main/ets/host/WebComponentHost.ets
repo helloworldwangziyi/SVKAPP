@@ -17,6 +17,7 @@ export interface WebComponentState {
   scrollY: number;
   background: number;
   html: string;
+  url: string;
 }
 
 @Observed
@@ -37,6 +38,7 @@ export struct WebComponentHost {
   private attached: boolean = false;
   private active: boolean = false;
   private loadedHtml: string | null = null;
+  private loadedUrl: string | null = null;
   private appliedScrollY: number = -1;
 
   aboutToAppear(): void {
@@ -52,9 +54,15 @@ export struct WebComponentHost {
     const state = this.entry.state;
     if (!this.active || !this.attached || !state.visible) return;
     try {
-      if (this.loadedHtml !== state.html) {
+      if (state.url.length > 0 && this.loadedUrl !== state.url) {
+        this.controller.loadUrl(state.url);
+        this.loadedUrl = state.url;
+        this.loadedHtml = null;
+        this.appliedScrollY = -1;
+      } else if (state.url.length === 0 && (this.loadedUrl !== null || this.loadedHtml !== state.html)) {
         // 空占位避免 HTML 中的 # 颜色值被当作 URL 片段解析。
         this.controller.loadData(state.html, 'text/html', 'UTF-8', ' ', ' ');
+        this.loadedUrl = null;
         this.loadedHtml = state.html;
         this.appliedScrollY = -1;
       }
@@ -76,7 +84,7 @@ export struct WebComponentHost {
         .position({ x: 0, y: 0 })
         .translate({ x: px2vp(this.entry.state.left), y: px2vp(this.entry.state.top) })
         .backgroundColor(this.entry.state.background)
-        .javaScriptAccess(false)
+        .javaScriptAccess(this.entry.state.url.length > 0)
         .fileAccess(false)
         .horizontalScrollBarAccess(false)
         .verticalScrollBarAccess(false)

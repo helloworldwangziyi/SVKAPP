@@ -14,6 +14,7 @@ import kotlin.math.roundToInt
 class WebComponentHost(private val container: FrameLayout) {
     private class Entry(val view: WebView) {
         var html: String? = null
+        var url: String? = null
         var scrollY = 0
         var background: Int? = null
     }
@@ -44,6 +45,7 @@ class WebComponentHost(private val container: FrameLayout) {
         html: String,
         scrollY: Float,
         background: Int,
+        url: String,
     ) {
         seen.add(viewId)
         if (clipRight <= clipLeft || clipBottom <= clipTop) {
@@ -73,7 +75,14 @@ class WebComponentHost(private val container: FrameLayout) {
             view.setBackgroundColor(background)
         }
         entry.scrollY = scrollY.roundToInt()
-        if (entry.html != html) {
+        val remote = url.isNotEmpty()
+        if (view.settings.javaScriptEnabled != remote) view.settings.javaScriptEnabled = remote
+        if (remote && entry.url != url) {
+            entry.url = url
+            entry.html = null
+            view.loadUrl(url)
+        } else if (!remote && (entry.url != null || entry.html != html)) {
+            entry.url = null
             entry.html = html
             view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         }

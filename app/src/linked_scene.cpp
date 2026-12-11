@@ -1,6 +1,7 @@
 #include "linked_scene.h"
 
 #include "demo_ids.h"
+#include "demo_urls.h"
 #include "dual_web_scene.h"
 
 #include "svk/web_view.h"
@@ -39,37 +40,6 @@ constexpr float kDocumentHeight = 64.0F + 28.0F * 54.0F + 24.0F;
 float easeOutCubic(float value) {
     const float inverse = 1.0F - value;
     return 1.0F - inverse * inverse * inverse;
-}
-
-std::string makeNewsHtml() {
-    std::string html = R"HTML(<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<style>
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #f8f0e7; }
-body { color: #2a3140; font-family: sans-serif; }
-.header { height: 64px; padding: 10px 20px; }
-.title { font-size: 20px; font-weight: 700; line-height: 26px; }
-.subtitle { color: #7c6e61; font-size: 12px; line-height: 18px; }
-.list { padding: 0 18px 24px; }
-.card { height: 46px; margin-bottom: 8px; padding: 0 12px; border-radius: 8px;
-        background: #fff; color: #484f5c; display: flex; align-items: center; font-size: 15px; }
-.badge { margin-left: auto; color: #a26b36; font-size: 12px; }
-</style>
-</head>
-<body>
-<div class="header"><div class="title">资讯 WebView</div><div class="subtitle">本地 HTML · C++ 布局与滚动 · 系统 WebView</div></div>
-<div class="list">
-)HTML";
-    for (int item = 1; item <= 28; ++item) {
-        html += "<div class=\"card\">本地资讯条目 " + std::to_string(item) +
-                "<span class=\"badge\">Web</span></div>";
-    }
-    html += "</div></body></html>";
-    return html;
 }
 
 std::string makeFavoritesHtml() {
@@ -120,8 +90,8 @@ public:
         content_ = static_cast<RenderView*>(&addChild(std::make_unique<RenderView>(
             3011, [this](Canvas& canvas, const Rect& bounds) { drawContent(canvas, bounds); })));
         webViewport_ = static_cast<svk::ViewGroup*>(&addChild(std::make_unique<svk::ViewGroup>(3015)));
-        newsWeb_ = static_cast<svk::WebView*>(&webViewport_->addChild(
-            std::make_unique<svk::WebView>(demo_ids::linkedNewsWeb, makeNewsHtml())));
+        newsWeb_ = static_cast<svk::WebView*>(&webViewport_->addChild(std::make_unique<svk::WebView>(
+            demo_ids::linkedNewsWeb, svk::WebUrl{demo::kSn2701RankUrl})));
         newsWeb_->setDocumentHeight(kDocumentHeight * density_);
         newsWeb_->setBackground(Color::rgba(248, 240, 231));
         favoritesWeb_ = static_cast<svk::WebView*>(&webViewport_->addChild(
@@ -486,9 +456,7 @@ private:
             if (contentFrame_.width > 0.0F) {
                 predicted -= horizontalVelocity_ * 0.12F / contentFrame_.width;
             }
-            const int target = static_cast<int>(std::lround(svk::clamp(
-                predicted, 0.0F, static_cast<float>(kPageCount - 1))));
-            animateToPage(target, event.timeSeconds);
+            animateToPage(adjacentPageForProgress(predicted), event.timeSeconds);
             return true;
         }
         if (completed == Gesture::Undecided && startInTab_ && tabAt(event.position) == startTab_) {
@@ -509,10 +477,10 @@ private:
         return true;
     }
 
-    // 取消横拖时就近收束，其余情况恢复被按下打断的切页。取消不启动惯性。
+    // 取消横拖时就近收束到相邻页，其余情况恢复被按下打断的切页。取消不启动惯性。
     bool onCancel(const PointerEvent&) {
         if (gesture_ == Gesture::Horizontal) {
-            animateToPage(static_cast<int>(std::lround(pageProgress_)), clockSeconds_);
+            animateToPage(adjacentPageForProgress(pageProgress_), clockSeconds_);
         } else if (!pageAnimation_ && pageProgress_ != static_cast<float>(currentPage_)) {
             animateToPage(currentPage_, clockSeconds_);
         }
@@ -520,6 +488,14 @@ private:
         startInTab_ = false;
         verticalVelocity_ = 0.0F;
         return true;
+    }
+
+    // 单段手势最多切到起始页的相邻页；速度外推不能越过中间页。
+    int adjacentPageForProgress(float progress) const {
+        const int origin = std::clamp(static_cast<int>(std::lround(startPageProgress_)), 0, kPageCount - 1);
+        const int desired = static_cast<int>(std::lround(svk::clamp(
+            progress, 0.0F, static_cast<float>(kPageCount - 1))));
+        return std::clamp(desired, std::max(0, origin - 1), std::min(kPageCount - 1, origin + 1));
     }
 
     // Tab 点击和横拖结束都从这里提交目标页。先更新选中态，再从当前画面位置开始过渡。

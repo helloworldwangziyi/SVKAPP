@@ -17,6 +17,8 @@ struct WebComponentDescriptor {
     // 文档高度为 0 时使用系统 Web 的视口滚动。已知且有界的文档可直接平移整个排版结果。
     float documentHeight = 0.0F;
     uint32_t background = 0;
+    // 非空时由平台加载远程 URL，html 为空；两种来源互斥。
+    std::string url;
 
     bool visible() const { return !clipBounds.empty(); }
     Rect renderBounds() const {

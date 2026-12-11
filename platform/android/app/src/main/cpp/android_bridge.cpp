@@ -75,7 +75,7 @@ struct AndroidHost {
         if (application == nullptr || view == nullptr) return;
         jclass type = env->GetObjectClass(view);
         jmethodID begin = env->GetMethodID(type, "beginWebFrame", "(J)V");
-        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JFFFFFFFFLjava/lang/String;FI)V");
+        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JFFFFFFFFLjava/lang/String;FILjava/lang/String;)V");
         jmethodID end = env->GetMethodID(type, "endWebFrame", "()V");
         if (begin != nullptr && sync != nullptr && end != nullptr && !env->ExceptionCheck()) {
             env->CallVoidMethod(view, begin, static_cast<jlong>(application->currentRouteId()));
@@ -85,10 +85,16 @@ struct AndroidHost {
                 const auto& clip = component.clipBounds;
                 jstring html = env->NewStringUTF(component.html.c_str());
                 if (html == nullptr) break;
+                jstring url = env->NewStringUTF(component.url.c_str());
+                if (url == nullptr) {
+                    env->DeleteLocalRef(html);
+                    break;
+                }
                 env->CallVoidMethod(view, sync, static_cast<jlong>(component.viewId),
                                     bounds.x, bounds.y, bounds.width, bounds.height,
                                     clip.left(), clip.top(), clip.right(), clip.bottom(),
-                                    html, component.nativeScrollY(), static_cast<jint>(component.background));
+                                    html, component.nativeScrollY(), static_cast<jint>(component.background), url);
+                env->DeleteLocalRef(url);
                 env->DeleteLocalRef(html);
             }
             if (!env->ExceptionCheck()) env->CallVoidMethod(view, end);

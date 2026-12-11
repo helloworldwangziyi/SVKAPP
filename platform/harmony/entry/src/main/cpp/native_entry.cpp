@@ -105,6 +105,9 @@ struct NapiHost {
             napi_value html = nullptr;
             napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
             napi_set_named_property(env, state, "html", html);
+            napi_value url = nullptr;
+            napi_create_string_utf8(env, component.url.c_str(), NAPI_AUTO_LENGTH, &url);
+            napi_set_named_property(env, state, "url", url);
             napi_set_element(env, states, static_cast<uint32_t>(index), state);
         }
 

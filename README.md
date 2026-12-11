@@ -8,13 +8,13 @@ SVKApp 是一个计划跨三个平台的全新 App 框架与示例工程。框�
 
 - A：自绘首页，本地状态和两个导航 Button。
 - B：自绘详情，支持 Button 和系统返回，A 的状态在返回后保留。
-- C：多 View 联动页，包含 Header 收缩、三页分页、纵向滚动、惯性和右侧菜单；进入时 Tab 与正文位于屏幕下方，只显示 Tab，向上拖动后正文拉入顶部；资讯和自选页在 Android、鸿蒙上使用本地 HTML WebView，行情页保持自绘。
-- D：由 C 页菜单第一项进入，顶栏下方并列展示两个独立的本地 HTML WebView；支持 Button 和系统返回，返回 C 后保留菜单现场。
+- C：多 View 联动页，包含 Header 收缩、三页分页、纵向滚动、惯性和右侧菜单；进入时 Tab 与正文位于屏幕下方，只显示 Tab，向上拖动后正文拉入顶部；资讯页加载线上沪锡 2701 持仓排行，自选页使用本地 HTML WebView，行情页保持自绘。
+- D：由 C 页菜单第一项进入，顶栏下方并列展示两个独立 WebView，左侧加载同一线上排行，右侧使用本地 HTML；支持 Button 和系统返回，返回 C 后保留菜单现场。
 - Host：直接运行同一套 C++ 页面，覆盖布局、点击取消、多指、导航恢复和 C/D 页交互。
 - Android：Kotlin Activity + JNI + Canvas 软件后端，输入和生命周期转发到 C++；真机已验证 A/B/C、状态恢复、菜单、分页、滚动、前后台及连续 20 次 A/B 往返。
-- 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复；D 页已验证从 C 菜单进入、左右 Web 同屏和 Button 返回。
+- 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复；C 页线上排行已验证图表加载与滚动至第 20 名，D 页已验证从 C 菜单进入、线上/本地 Web 同屏和 Button 返回。
 
-当前已实现 Android、鸿蒙双端构建链路。C 页由 C++ 统一处理分页、Header 和纵向手势，双端宿主按同一帧的几何平移并裁剪本地资讯和自选文档。D 页验证同一 Scene 内两个 Web 组件的同帧布局与独立实例管理。其他 Scene 同样可以创建 `svk::WebView`，复用平台实例的创建和生命周期管理。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
+当前已实现 Android、鸿蒙双端构建链路。C 页由 C++ 统一处理分页、Header 和纵向手势，双端宿主按同一帧的几何平移并裁剪线上资讯和本地自选文档。D 页验证同一 Scene 内两个 Web 组件的同帧布局与独立实例管理。其他 Scene 同样可以创建 `svk::WebView`，复用平台实例的创建和生命周期管理。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
 
 设计与实施文档：
 

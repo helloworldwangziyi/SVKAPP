@@ -62,8 +62,9 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
         html: String,
         scrollY: Float,
         background: Int,
+        url: String,
     ) = webComponents.sync(
-        viewId, left, top, width, height, clipLeft, clipTop, clipRight, clipBottom, html, scrollY, background,
+        viewId, left, top, width, height, clipLeft, clipTop, clipRight, clipBottom, html, scrollY, background, url,
     )
 
     fun endWebFrame() = webComponents.endFrame()
