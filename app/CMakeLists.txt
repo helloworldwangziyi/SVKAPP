@@ -3,6 +3,7 @@ add_library(svk_app STATIC
     src/home_scene.cpp
     src/detail_scene.cpp
     src/linked_scene.cpp
+    src/dual_web_scene.cpp
 )
 
 target_include_directories(svk_app PUBLIC include)

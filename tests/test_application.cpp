@@ -381,6 +381,77 @@ void testWebScrollReversalAndFling() {
     CHECK(application->webComponents().front().scrollY < bottom - 120.0F);
 }
 
+void testDualWebNavigationAndLayout() {
+    auto application = makeApplication();
+    Canvas canvas;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+    click(*application, svkapp::demo_ids::linkedMenu, 2.0);
+    application->render(canvas, 2.30);
+
+    const auto linkedFrame = application->findView(svkapp::demo_ids::linkedRoot)->frame();
+    const float density = application->density();
+    const float drawerWidth = linkedFrame.width * 0.34F;
+    const svk::Point firstMenuItem{
+        linkedFrame.right() - drawerWidth * 0.5F,
+        linkedFrame.y + (60.0F + 82.0F + 23.0F) * density,
+    };
+    pointer(*application, PointerAction::Down, firstMenuItem.x, firstMenuItem.y, 2.50);
+    pointer(*application, PointerAction::Move, firstMenuItem.x, firstMenuItem.y + 58.0F * density, 2.52);
+    pointer(*application, PointerAction::Up, firstMenuItem.x, firstMenuItem.y + 58.0F * density, 2.54);
+    CHECK(application->activeScene()->name() == "linked");
+    pointer(*application, PointerAction::Down, firstMenuItem.x, firstMenuItem.y, 3.0);
+    pointer(*application, PointerAction::Up, firstMenuItem.x, firstMenuItem.y, 3.04);
+    CHECK(application->activeScene()->name() == "dual_web");
+    CHECK(application->routeCount() == 3);
+    application->render(canvas, 3.10);
+
+    const auto* left = application->findView(svkapp::demo_ids::dualWebLeft);
+    const auto* right = application->findView(svkapp::demo_ids::dualWebRight);
+    const auto* back = application->findView(svkapp::demo_ids::dualWebBack);
+    const auto* title = application->findView(svkapp::demo_ids::dualWebTitle);
+    CHECK(left != nullptr);
+    CHECK(right != nullptr);
+    CHECK(back != nullptr);
+    CHECK(title != nullptr);
+    CHECK(text(*application, svkapp::demo_ids::dualWebTitle) == "并列 WebView");
+    CHECK_NEAR(title->frame().bottom(), left->frame().y, 0.001F);
+    CHECK(back->frame().bottom() <= left->frame().y);
+    CHECK_NEAR(left->frame().y, 80.0F, 0.001F);
+    CHECK_NEAR(left->frame().height, 700.0F, 0.001F);
+    CHECK_NEAR(left->frame().width, 199.5F, 0.001F);
+    CHECK_NEAR(right->frame().width, 199.5F, 0.001F);
+    CHECK_NEAR(left->frame().right() + density, right->frame().x, 0.001F);
+    CHECK_NEAR(right->frame().right(), 400.0F, 0.001F);
+
+    CHECK(application->webComponents().size() == 2);
+    CHECK(application->webComponents()[0].viewId == svkapp::demo_ids::dualWebLeft);
+    CHECK(application->webComponents()[1].viewId == svkapp::demo_ids::dualWebRight);
+    CHECK(application->webComponents()[0].visible());
+    CHECK(application->webComponents()[1].visible());
+    CHECK(application->webComponents()[0].html.find("左侧 WebView") != std::string::npos);
+    CHECK(application->webComponents()[1].html.find("右侧 WebView") != std::string::npos);
+
+    click(*application, svkapp::demo_ids::dualWebBack, 4.0);
+    CHECK(application->activeScene()->name() == "linked");
+    CHECK(application->routeCount() == 2);
+    application->render(canvas, 4.10);
+    auto* linked = dynamic_cast<svkapp::LinkedScene*>(application->activeScene());
+    CHECK(linked != nullptr);
+    CHECK_NEAR(linked->drawerProgress(), 1.0F, 0.001F);
+    CHECK(application->webComponents().size() == 2);
+    CHECK(application->webComponents()[0].viewId == svkapp::demo_ids::linkedNewsWeb);
+    CHECK(application->webComponents()[1].viewId == svkapp::demo_ids::linkedFavoritesWeb);
+
+    pointer(*application, PointerAction::Down, firstMenuItem.x, firstMenuItem.y, 5.0);
+    pointer(*application, PointerAction::Up, firstMenuItem.x, firstMenuItem.y, 5.04);
+    CHECK(application->activeScene()->name() == "dual_web");
+    application->render(canvas, 5.10);
+    CHECK(application->handleBack());
+    CHECK(application->activeScene()->name() == "linked");
+    CHECK(application->routeCount() == 2);
+}
+
 void testLifecycleCancelsInput() {
     auto application = makeApplication();
     const auto frame = application->findView(svkapp::demo_ids::homeIncrement)->frame();
@@ -402,6 +473,7 @@ int main() {
         {"Web component visibility", testWebComponentVisibility},
         {"Reusable Web component layout", testReusableWebComponentLayout},
         {"Web scroll reversal and fling", testWebScrollReversalAndFling},
+        {"Dual Web navigation and layout", testDualWebNavigationAndLayout},
         {"Lifecycle cancels input", testLifecycleCancelsInput},
     };
     int failed = 0;

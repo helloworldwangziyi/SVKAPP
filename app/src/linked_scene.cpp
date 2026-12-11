@@ -1,6 +1,7 @@
 #include "linked_scene.h"
 
 #include "demo_ids.h"
+#include "dual_web_scene.h"
 
 #include "svk/web_view.h"
 
@@ -107,8 +108,8 @@ body { color: #2a3140; font-family: sans-serif; }
 // C 页在 UI 线程维护手势和动画。布局据此发布几何与 Web 组件描述，绘制读取同一帧状态。
 class LinkedView final : public svk::ViewGroup {
 public:
-    LinkedView(float density, std::function<void()> onBack)
-        : ViewGroup(demo_ids::linkedRoot), density_(density) {
+    LinkedView(float density, std::function<void()> onBack, std::function<void()> onOpenDualWeb)
+        : ViewGroup(demo_ids::linkedRoot), density_(density), onOpenDualWeb_(std::move(onOpenDualWeb)) {
         layoutParams_.width = Dimension::matchParent();
         layoutParams_.height = Dimension::matchParent();
         background_ = Color::rgba(246, 247, 251);
@@ -249,14 +250,12 @@ public:
                              drawer.width - 36.0F * density_, 42.0F * density_},
                         "统一菜单", Color::rgba(62, 43, 100), 21.0F * density_, TextAlign::Left, true);
         for (int index = 0; index < 4; ++index) {
-            const float y = drawer.y + (82.0F + 58.0F * static_cast<float>(index)) * density_;
-            canvas.drawRect(Rect{drawerLeft + 16.0F * density_, y,
-                                 drawer.width - 32.0F * density_, 46.0F * density_},
-                            Color::rgba(237, 231, 248), 9.0F * density_);
-            canvas.drawText(Rect{drawerLeft + 28.0F * density_, y,
-                                 drawer.width - 56.0F * density_, 46.0F * density_},
-                            "联动项 " + std::to_string(index + 1), Color::rgba(75, 58, 105),
-                            16.0F * density_);
+            const Rect item = menuItemFrame(index);
+            canvas.drawRect(item, Color::rgba(237, 231, 248), 9.0F * density_);
+            canvas.drawText(Rect{item.x + 12.0F * density_, item.y,
+                                 std::max(0.0F, item.width - 24.0F * density_), item.height},
+                            index == 0 ? "双 Web" : "联动项 " + std::to_string(index + 1),
+                            Color::rgba(75, 58, 105), 16.0F * density_);
         }
     }
 
@@ -364,6 +363,13 @@ private:
     }
     float drawerLeft() const { return frame_.right() - frame_.width * 0.34F * drawerProgress_; }
 
+    Rect menuItemFrame(int index) const {
+        const float visibleDrawerWidth = frame_.width * 0.34F * drawerProgress_;
+        return Rect{drawerLeft() + 16.0F * density_,
+                    topBarFrame_.bottom() + (82.0F + 58.0F * static_cast<float>(index)) * density_,
+                    std::max(0.0F, visibleDrawerWidth - 32.0F * density_), 46.0F * density_};
+    }
+
     // bounds 是分页容器在 Scene 内的位置。自绘页和 Web 页用同一公式定位，整数页正好居中。
     float pageLeft(const Rect& bounds, int page) const {
         return bounds.x + (static_cast<float>(page) - pageProgress_) * bounds.width;
@@ -466,7 +472,12 @@ private:
         const Gesture completed = gesture_;
         gesture_ = Gesture::None;
         if (completed == Gesture::Drawer) {
-            if (event.position.x < drawerLeft()) animateDrawer(false, event.timeSeconds);
+            const Rect firstItem = menuItemFrame(0);
+            if (firstItem.contains(start_) && firstItem.contains(event.position)) {
+                if (onOpenDualWeb_) onOpenDualWeb_();
+            } else if (event.position.x < drawerLeft()) {
+                animateDrawer(false, event.timeSeconds);
+            }
             return true;
         }
         if (completed == Gesture::Horizontal) {
@@ -617,6 +628,7 @@ private:
 
     // 逻辑尺寸乘 density_ 后进入物理像素坐标系。下列节点指针借自 ViewGroup 持有的子树。
     float density_;
+    std::function<void()> onOpenDualWeb_;
     RenderView* header_ = nullptr;
     RenderView* content_ = nullptr;
     // webViewport_ 对应正文裁剪区，两个 WebView 是随对应分页移动的平台组件描述节点。
@@ -677,7 +689,10 @@ private:
 };
 
 LinkedScene::LinkedScene(float density)
-    : Scene("linked"), view_(std::make_unique<LinkedView>(density, [this] { navigateBack(); })) {
+    : Scene("linked"),
+      view_(std::make_unique<LinkedView>(
+          density, [this] { navigateBack(); },
+          [this, density] { navigateTo<DualWebScene>(density); })) {
     attachRoot(*view_);
 }
 
