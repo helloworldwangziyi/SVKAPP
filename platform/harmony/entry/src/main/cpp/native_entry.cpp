@@ -2,6 +2,7 @@
 #include "hilog/log.h"
 
 #include "svkapp/create_application.h"
+#include "web_input.h"
 
 #include <initializer_list>
 #include <memory>
@@ -99,9 +100,10 @@ struct NapiHost {
             napi_set_named_property(env, state, "clipRight", numberValue(env, clip.right()));
             napi_set_named_property(env, state, "clipBottom", numberValue(env, clip.bottom()));
             napi_set_named_property(env, state, "visible", boolValue(env, component.visible()));
-            napi_set_named_property(env, state, "fitContent", boolValue(env, component.documentHeight > 0.0F));
+            napi_set_named_property(env, state, "fitContent", boolValue(env, component.usesDocumentTranslation()));
             napi_set_named_property(env, state, "scrollY", numberValue(env, component.nativeScrollY()));
             napi_set_named_property(env, state, "background", numberValue(env, component.background));
+            napi_set_named_property(env, state, "inputMode", numberValue(env, static_cast<int>(component.inputMode)));
             napi_value html = nullptr;
             napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
             napi_set_named_property(env, state, "html", html);
@@ -254,22 +256,38 @@ napi_value SetViewport(napi_env env, napi_callback_info info) {
 }
 
 napi_value Touch(napi_env env, napi_callback_info info) {
-    size_t argc = 6;
-    napi_value args[6] = {};
+    size_t argc = 7;
+    napi_value args[7] = {};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc != 6) return boolValue(env, false);
+    if (argc != 6 && argc != 7) return boolValue(env, false);
     auto* host = getHost(env, args[0]);
-    if (host == nullptr) return boolValue(env, false);
+    if (host == nullptr || host->destroyed) return boolValue(env, false);
     const int32_t action = integer(env, args[1]);
     const svk::PointerAction pointerAction = action == 0 ? svk::PointerAction::Down
         : action == 1 ? svk::PointerAction::Move
         : action == 2 ? svk::PointerAction::Up : svk::PointerAction::Cancel;
-    const bool handled = host->application->dispatchPointer(svk::PointerEvent{
-        pointerAction, integer(env, args[2]),
+    const svk::PointerEvent event{pointerAction, integer(env, args[2]),
         svk::Point{static_cast<float>(number(env, args[3])), static_cast<float>(number(env, args[4]))},
-        number(env, args[5])});
+        number(env, args[5])};
+    if (argc == 7) {
+        const auto hit = static_cast<svk::WebHit>(integer(env, args[6]));
+        return numberValue(env, static_cast<int>(host->application->dispatchWebPointer(event, hit)));
+    }
+    const bool handled = host->application->dispatchPointer(event);
     host->logRoute("touch");
     return boolValue(env, handled);
+}
+
+napi_value SetWebDocumentHeight(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc != 3) return boolValue(env, false);
+    auto* host = getHost(env, args[0]);
+    if (host == nullptr || host->destroyed) return boolValue(env, false);
+    return boolValue(env, host->application->setWebDocumentHeight(
+        static_cast<svk::ViewId>(number(env, args[1])),
+        static_cast<float>(number(env, args[2]))));
 }
 
 napi_value HandleBack(napi_env env, napi_callback_info info) {
@@ -328,12 +346,17 @@ napi_value Init(napi_env env, napi_value exports) {
         {"destroy", nullptr, Destroy, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setViewport", nullptr, SetViewport, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"touch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"webTouch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"setWebDocumentHeight", nullptr, SetWebDocumentHeight, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"handleBack", nullptr, HandleBack, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"render", nullptr, Render, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onPause", nullptr, OnPause, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onResume", nullptr, OnResume, nullptr, nullptr, nullptr, napi_default, nullptr},
     };
     napi_define_properties(env, exports, sizeof(descriptors) / sizeof(descriptors[0]), descriptors);
+    napi_value script = nullptr;
+    napi_create_string_utf8(env, svk::platform::kWebInputScript, NAPI_AUTO_LENGTH, &script);
+    napi_set_named_property(env, exports, "webInputScript", script);
     return exports;
 }
 

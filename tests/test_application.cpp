@@ -173,6 +173,8 @@ void testLinkedPagingScrollAndDrawer() {
     application->render(canvas, 2.30);
     CHECK(linked->selectedPage() == 1);
     CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 1600.0F));
+    application->render(canvas, 2.31);
     CHECK(application->webComponents().size() == 2);
     CHECK(application->webComponents().front().viewId == svkapp::demo_ids::linkedNewsWeb);
     CHECK(application->webComponents().front().url == svkapp::demo::kSn2701RankUrl);
@@ -327,6 +329,8 @@ void testWebComponentVisibility() {
     CHECK(application->webComponents().size() == 2);
     CHECK(application->webComponents()[0].visible());
     CHECK(!application->webComponents()[1].visible());
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 1600.0F));
+    application->render(canvas, 2.31);
 
     Canvas overlay;
     application->render(canvas, 2.31, &overlay);
@@ -406,6 +410,14 @@ void testWebScrollReversalAndFling() {
     revealLinked(*application, 1.20);
     click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
     application->render(canvas, 2.30);
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 1600.0F));
+    bool scrollOnly = true;
+    application->render(canvas, 2.31, &overlay, &scrollOnly);
+    CHECK(!scrollOnly);
+    for (const auto& command : canvas.commands()) {
+        const auto* label = std::get_if<svk::DrawText>(&command);
+        CHECK(label == nullptr || label->text.find("本地条目") == std::string::npos);
+    }
 
     pointer(*application, PointerAction::Down, 200.0F, 730.0F, 3.0);
     pointer(*application, PointerAction::Move, 200.0F, 180.0F, 3.2);
@@ -414,14 +426,16 @@ void testWebScrollReversalAndFling() {
 
     pointer(*application, PointerAction::Down, 200.0F, 730.0F, 4.0);
     pointer(*application, PointerAction::Move, 200.0F, 60.0F, 4.2);
-    application->render(canvas, 4.2, &overlay);
+    application->render(canvas, 4.2, &overlay, &scrollOnly);
+    CHECK(scrollOnly);
     CHECK(application->webComponents().size() == 2);
     const float bottom = application->webComponents().front().scrollY;
     CHECK_NEAR(bottom, 950.0F, 0.001F);
     CHECK(!overlay.commands().empty());
 
     pointer(*application, PointerAction::Move, 200.0F, 95.0F, 4.23);
-    application->render(canvas, 4.23, &overlay);
+    application->render(canvas, 4.23, &overlay, &scrollOnly);
+    CHECK(scrollOnly);
     CHECK_NEAR(application->webComponents().front().scrollY, bottom - 35.0F, 0.001F);
     CHECK(!overlay.commands().empty());
     pointer(*application, PointerAction::Up, 200.0F, 95.0F, 4.24);
@@ -430,6 +444,143 @@ void testWebScrollReversalAndFling() {
         CHECK(application->render(canvas, 4.24 + frame / 60.0));
     }
     CHECK(application->webComponents().front().scrollY < bottom - 120.0F);
+
+    // 快滑跨过正文起点后 Header 重新参与布局，不能继续使用上一帧几何。
+    pointer(*application, PointerAction::Down, 200, 180, 5.0);
+    pointer(*application, PointerAction::Move, 200, 1300, 5.02);
+    application->render(canvas, 5.02, &overlay, &scrollOnly);
+    CHECK(!scrollOnly);
+    CHECK_NEAR(application->webComponents().front().scrollY, 0.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().bounds.y, 300.0F, 0.001F);
+    pointer(*application, PointerAction::Cancel, 200, 1300, 5.03);
+}
+
+void testWebGestureOwnership() {
+    using svk::GestureOwner;
+    using svk::WebHit;
+    auto application = makeApplication();
+    Canvas canvas;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.1);
+    revealLinked(*application, 1.2);
+    click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
+    application->render(canvas, 2.3);
+    auto* linked = dynamic_cast<svkapp::LinkedScene*>(application->activeScene());
+    CHECK(linked != nullptr);
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 1600.0F));
+    application->render(canvas, 2.4);
+    auto send = [&](PointerAction action, float x, float y, double time, WebHit hit = WebHit::Unknown) {
+        return application->dispatchWebPointer({action, 7, {x, y}, time}, hit);
+    };
+
+    CHECK(send(PointerAction::Down, 220, 440, 3.0) == GestureOwner::Pending);
+    CHECK(send(PointerAction::Move, 215, 447, 3.01, WebHit::Content) == GestureOwner::Pending);
+    CHECK(send(PointerAction::Up, 215, 447, 3.03) == GestureOwner::Web);
+
+    // 首次横移早于网页命中回调。后续即使竖向位移更大，整段依旧留给图表。
+    CHECK(send(PointerAction::Down, 220, 440, 4.0) == GestureOwner::Pending);
+    CHECK(send(PointerAction::Move, 205, 442, 4.01) == GestureOwner::Pending);
+    CHECK(send(PointerAction::Move, 200, 500, 4.02, WebHit::Horizontal) == GestureOwner::Web);
+    CHECK(send(PointerAction::Move, 50, 220, 4.03, WebHit::Content) == GestureOwner::Web);
+    CHECK(send(PointerAction::Up, 50, 220, 4.04) == GestureOwner::Web);
+    CHECK(!application->render(canvas, 4.3));
+    CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+    CHECK_NEAR(linked->outerOffset(), 170.0F, 0.001F);
+    CHECK_NEAR(application->webComponents()[0].scrollY, 0.0F, 0.001F);
+
+    // 在移动的 Web 上分帧拖动，跨越 Header 边界的余量只消费一次，反向没有空程。
+    CHECK(send(PointerAction::Down, 220, 440, 5.0) == GestureOwner::Pending);
+    CHECK(send(PointerAction::Move, 220, 470, 5.05) == GestureOwner::Scene);
+    application->render(canvas, 5.05);
+    CHECK_NEAR(linked->outerOffset(), 140.0F, 0.001F);
+    CHECK(send(PointerAction::Move, 100, 500, 5.10, WebHit::Horizontal) == GestureOwner::Scene);
+    application->render(canvas, 5.10);
+    CHECK_NEAR(linked->outerOffset(), 110.0F, 0.001F);
+    CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+    CHECK(send(PointerAction::Move, 100, 400, 5.15) == GestureOwner::Scene);
+    application->render(canvas, 5.15);
+    CHECK_NEAR(application->webComponents()[0].scrollY, 40.0F, 0.001F);
+    CHECK(send(PointerAction::Move, 100, 450, 5.20) == GestureOwner::Scene);
+    CHECK(send(PointerAction::Cancel, 100, 450, 5.21) == GestureOwner::Scene);
+    CHECK(!application->render(canvas, 5.5));
+    CHECK_NEAR(application->webComponents()[0].scrollY, 0.0F, 0.001F);
+    CHECK_NEAR(linked->outerOffset(), 160.0F, 0.001F);
+
+    CHECK(send(PointerAction::Down, 300, 450, 5.6) == GestureOwner::Pending);
+    application->onPause();
+    application->onResume();
+    CHECK(send(PointerAction::Move, 50, 450, 5.7, WebHit::Content) == GestureOwner::Web);
+    CHECK(send(PointerAction::Up, 50, 450, 5.8) == GestureOwner::Web);
+    CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+
+    CHECK(send(PointerAction::Down, 300, 450, 6.0) == GestureOwner::Pending);
+    CHECK(send(PointerAction::Move, 240, 450, 6.05, WebHit::Content) == GestureOwner::Scene);
+    CHECK_NEAR(linked->pageProgress(), 1.15F, 0.001F);
+    CHECK(send(PointerAction::Move, 70, 720, 6.10, WebHit::Horizontal) == GestureOwner::Scene);
+    CHECK(send(PointerAction::Up, 70, 720, 6.15) == GestureOwner::Scene);
+    application->render(canvas, 6.5);
+    CHECK(linked->selectedPage() == 2);
+    CHECK_NEAR(linked->outerOffset(), 160.0F, 0.001F);
+}
+
+void testRemoteWebContentHeight() {
+    svk::WebView remote(1, svk::WebUrl{"https://example.com"});
+    remote.layout({10.0F, 20.0F, 300.0F, 500.0F});
+    remote.setDocumentHeight(1200.0F);
+    remote.setScrollOffset(900.0F);
+    std::vector<svk::WebComponentDescriptor> components;
+    remote.collectWebComponents(components, remote.frame());
+    CHECK(components.size() == 1);
+    CHECK(!components.front().usesDocumentTranslation());
+    CHECK_NEAR(components.front().documentHeight, 1200.0F, 0.001F);
+    CHECK_NEAR(components.front().scrollY, 700.0F, 0.001F);
+    CHECK_NEAR(components.front().nativeScrollY(), 700.0F, 0.001F);
+    CHECK_NEAR(components.front().renderBounds().y, 20.0F, 0.001F);
+    CHECK_NEAR(components.front().renderBounds().height, 500.0F, 0.001F);
+
+    auto application = makeApplication();
+    Canvas canvas;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+    revealLinked(*application, 1.20);
+    click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
+    application->render(canvas, 2.30);
+    auto* news = dynamic_cast<svk::WebView*>(application->findView(svkapp::demo_ids::linkedNewsWeb));
+    CHECK(news != nullptr);
+    CHECK_NEAR(news->documentHeight(), 0.0F, 0.001F);
+    CHECK(application->webComponents().front().inputMode == svk::WebInputMode::Coordinated);
+    CHECK(!application->setWebDocumentHeight(999999, 1200.0F));
+    CHECK(!application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, NAN));
+
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 1200.0F));
+    application->render(canvas, 2.31);
+    pointer(*application, PointerAction::Down, 200.0F, 700.0F, 3.0);
+    pointer(*application, PointerAction::Move, 200.0F, 100.0F, 3.2);
+    pointer(*application, PointerAction::Up, 200.0F, 100.0F, 3.4);
+    application->render(canvas, 3.4);
+    CHECK_NEAR(application->webComponents().front().scrollY, 550.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().nativeScrollY(), 550.0F, 0.001F);
+
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 900.0F));
+    application->render(canvas, 3.5);
+    CHECK_NEAR(application->webComponents().front().scrollY, 250.0F, 0.001F);
+    CHECK_NEAR(application->webComponents().front().renderBounds().height, 650.0F, 0.001F);
+
+    // 恢复时先收到一屏高的占位文档，再异步排出完整正文。
+    application->onPause();
+    application->onResume();
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 650.0F));
+    application->render(canvas, 4.0);
+    CHECK_NEAR(application->webComponents().front().scrollY, 0.0F, 0.001F);
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 900.0F));
+    application->render(canvas, 6.0);
+    CHECK_NEAR(application->webComponents().front().scrollY, 250.0F, 0.001F);
+    pointer(*application, PointerAction::Down, 200, 450, 6.1);
+    pointer(*application, PointerAction::Move, 200, 530, 6.2);
+    pointer(*application, PointerAction::Up, 200, 530, 6.4);
+    CHECK(application->setWebDocumentHeight(svkapp::demo_ids::linkedNewsWeb, 1200.0F));
+    application->render(canvas, 6.5);
+    CHECK_NEAR(application->webComponents().front().scrollY, 170.0F, 0.001F);
 }
 
 void testDualWebNavigationAndLayout() {
@@ -477,6 +628,7 @@ void testDualWebNavigationAndLayout() {
 
     CHECK(application->webComponents().size() == 2);
     CHECK(application->webComponents()[0].viewId == svkapp::demo_ids::dualWebLeft);
+    CHECK(application->webComponents()[0].inputMode == svk::WebInputMode::Native);
     CHECK(application->webComponents()[1].viewId == svkapp::demo_ids::dualWebRight);
     CHECK(application->webComponents()[0].visible());
     CHECK(application->webComponents()[1].visible());
@@ -493,6 +645,7 @@ void testDualWebNavigationAndLayout() {
     CHECK(linked != nullptr);
     CHECK_NEAR(linked->drawerProgress(), 1.0F, 0.001F);
     CHECK(application->webComponents().size() == 2);
+    CHECK(application->webComponents()[0].inputMode == svk::WebInputMode::Scene);
     CHECK(application->webComponents()[0].viewId == svkapp::demo_ids::linkedNewsWeb);
     CHECK(application->webComponents()[1].viewId == svkapp::demo_ids::linkedFavoritesWeb);
 
@@ -528,6 +681,8 @@ int main() {
         {"Web component visibility", testWebComponentVisibility},
         {"Reusable Web component layout", testReusableWebComponentLayout},
         {"Web scroll reversal and fling", testWebScrollReversalAndFling},
+        {"Web gesture ownership", testWebGestureOwnership},
+        {"Remote Web content height", testRemoteWebContentHeight},
         {"Dual Web navigation and layout", testDualWebNavigationAndLayout},
         {"Lifecycle cancels input", testLifecycleCancelsInput},
     };

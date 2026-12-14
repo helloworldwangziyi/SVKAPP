@@ -33,8 +33,8 @@ using svk::TextView;
 constexpr int kPageCount = 3;
 constexpr int kNewsPage = 1;
 constexpr int kFavoritesPage = 2;
-// Demo 的内容高度以逻辑像素计，包含 64 的页首、28 张卡片及间距、24 的底部留白。
-// 调整两个 Web HTML 或自绘列表的条目尺寸时，同步更新这里，滚动上限和滚动条都使用它。
+// 自绘列表和本地 Web 的高度以逻辑像素计，包含 64 的页首、28 张卡片及间距、24 的底部留白。
+// 远程 URL 的初始高度未知，平台加载后回报；调整本地内容尺寸时同步更新这里。
 constexpr float kDocumentHeight = 64.0F + 28.0F * 54.0F + 24.0F;
 
 float easeOutCubic(float value) {
@@ -92,11 +92,11 @@ public:
         webViewport_ = static_cast<svk::ViewGroup*>(&addChild(std::make_unique<svk::ViewGroup>(3015)));
         newsWeb_ = static_cast<svk::WebView*>(&webViewport_->addChild(std::make_unique<svk::WebView>(
             demo_ids::linkedNewsWeb, svk::WebUrl{demo::kSn2701RankUrl})));
-        newsWeb_->setDocumentHeight(kDocumentHeight * density_);
         newsWeb_->setBackground(Color::rgba(248, 240, 231));
         favoritesWeb_ = static_cast<svk::WebView*>(&webViewport_->addChild(
             std::make_unique<svk::WebView>(demo_ids::linkedFavoritesWeb, makeFavoritesHtml())));
         favoritesWeb_->setDocumentHeight(kDocumentHeight * density_);
+        favoritesWeb_->setInputMode(svk::WebInputMode::Scene);
         favoritesWeb_->setBackground(Color::rgba(237, 247, 239));
         topBar_ = static_cast<RenderView*>(&addChild(std::make_unique<RenderView>(
             3014, [](Canvas& canvas, const Rect& bounds) {
@@ -169,12 +169,16 @@ public:
         // 父容器提供当前可见裁剪，子节点提供随分页移动的完整位置。
         // Header 收缩时，描述中的 Web 视口高度仍取完全收起时的高度。
         webViewport_->layout(contentFrame_);
+        newsWeb_->setInputMode(drawerProgress_ > 0.0001F ? svk::WebInputMode::Scene
+                                                        : svk::WebInputMode::Coordinated);
         newsWeb_->layout(Rect{pageLeft(contentFrame_, kNewsPage), contentFrame_.y,
                               contentFrame_.width, scrollViewportHeight()});
         favoritesWeb_->layout(Rect{pageLeft(contentFrame_, kFavoritesPage), contentFrame_.y,
                                    contentFrame_.width, scrollViewportHeight()});
-        for (auto& offset : contentOffsets_) {
-            offset = svk::clamp(offset, 0.0F, maxContentOffset());
+        // 重建 URL Web 时会先排出占位页。逐帧夹取显示位置，保留离开时的目标直到用户重新滚动。
+        if (resumeNewsOffset_ > 0.0F) contentOffsets_[kNewsPage] = resumeNewsOffset_;
+        for (int page = 0; page < kPageCount; ++page) {
+            contentOffsets_[page] = svk::clamp(contentOffsets_[page], 0.0F, maxContentOffset(page));
         }
         newsWeb_->setScrollOffset(contentOffsets_[kNewsPage]);
         favoritesWeb_->setScrollOffset(contentOffsets_[kFavoritesPage]);
@@ -293,6 +297,7 @@ public:
 
     // Scene 暂停时结束手势和惯性，分页与抽屉收束到已选目标，保留当前滚动位置。
     void cancelMotion() {
+        resumeNewsOffset_ = std::max(resumeNewsOffset_, contentOffsets_[kNewsPage]);
         gesture_ = Gesture::None;
         flingActive_ = false;
         pageAnimation_ = false;
@@ -357,14 +362,21 @@ private:
         return index >= 0 && index < kPageCount ? index : -1;
     }
 
-    float maxContentOffset() const {
-        return std::max(0.0F, kDocumentHeight * density_ - scrollViewportHeight());
+    float pageDocumentHeight(int page) const {
+        if (page == kNewsPage) return newsWeb_->documentHeight();
+        if (page == kFavoritesPage) return favoritesWeb_->documentHeight();
+        return kDocumentHeight * density_;
+    }
+
+    float maxContentOffset(int page) const {
+        return std::max(0.0F, pageDocumentHeight(page) - scrollViewportHeight());
     }
 
     // delta 是本段滚动的物理像素位移，手指上滑为正。首次进入时先把底部内容拉入视口。
     // 内容完全拉入后继续滚动当前页，下滑按现有的页内滚动和 Header 规则处理。
     // 两层偏移都未改变时返回 false，惯性据此停在边界。
     bool scrollBy(float delta) {
+        if (currentPage_ == kNewsPage) resumeNewsOffset_ = 0.0F;
         const float previousOuter = outerOffset_;
         const float previousReveal = entryRevealOffset_;
         float& inner = contentOffsets_[currentPage_];
@@ -373,7 +385,7 @@ private:
             entryRevealOffset_ = std::max(0.0F, previousReveal - delta);
             const float remaining = delta - (previousReveal - entryRevealOffset_);
             outerOffset_ = std::min(maxOuterOffset(), previousOuter + remaining);
-            inner = std::min(maxContentOffset(), previousInner + (remaining - (outerOffset_ - previousOuter)));
+            inner = std::min(maxContentOffset(currentPage_), previousInner + (remaining - (outerOffset_ - previousOuter)));
         } else if (previousReveal > 0.0F) {
             const float reveal = std::min(maxEntryRevealOffset(), previousReveal - delta);
             entryRevealOffset_ = reveal;
@@ -383,7 +395,15 @@ private:
         }
         if (entryRevealOffset_ == previousReveal && outerOffset_ == previousOuter &&
             inner == previousInner) return false;
-        markDirty(DirtyLayout | DirtyPaint);
+        if (entryRevealOffset_ != previousReveal || outerOffset_ != previousOuter) {
+            markDirty(DirtyLayout | DirtyPaint);
+        } else if (currentPage_ == kNewsPage) {
+            newsWeb_->setScrollOffset(inner);
+        } else if (currentPage_ == kFavoritesPage) {
+            favoritesWeb_->setScrollOffset(inner);
+        } else {
+            markDirty(DirtyPaint);
+        }
         return true;
     }
 
@@ -408,11 +428,11 @@ private:
     bool onMove(const PointerEvent& event) {
         if (gesture_ == Gesture::None || gesture_ == Gesture::Drawer) return true;
         const float dx = event.position.x - start_.x;
-        const float dy = event.position.y - start_.y;
-        // 超过阈值才锁定方向，且只有从正文按下才能进入横向分页。
+        // 方向由分发器锁定，只有从正文按下才能进入横向分页。
         if (gesture_ == Gesture::Undecided) {
-            if (std::abs(dx) < 8.0F * density_ && std::abs(dy) < 8.0F * density_) return true;
-            gesture_ = startInContent_ && std::abs(dx) > std::abs(dy) ? Gesture::Horizontal : Gesture::Vertical;
+            if (event.axis == svk::DragAxis::Pending) return true;
+            gesture_ = startInContent_ && event.axis == svk::DragAxis::Horizontal
+                ? Gesture::Horizontal : Gesture::Vertical;
         }
         // 横向从按下位置计算总位移，纵向消费相邻采样的增量，避免反向拖动时补偿越界距离。
         const float verticalDelta = last_.y - event.position.y;
@@ -556,7 +576,7 @@ private:
         for (int page = 0; page < kPageCount; ++page) {
             const float left = pageLeft(bounds, page);
             const Rect pageBounds{left, bounds.y, bounds.width, bounds.height};
-            if (pageBounds.right() < bounds.left() || pageBounds.left() > bounds.right()) continue;
+            if (pageBounds.right() <= bounds.left() || pageBounds.left() >= bounds.right()) continue;
             canvas.drawRect(pageBounds, colors[page]);
             if (page == kNewsPage || page == kFavoritesPage) continue;
             canvas.drawText(Rect{left + 20.0F * density_, bounds.y + 12.0F * density_,
@@ -585,13 +605,13 @@ private:
             (currentPage_ == kFavoritesPage ? favoritesWeb_ : nullptr);
         if (webView == nullptr) return;
         const Rect& web = webView->frame();
-        const float range = maxContentOffset();
+        const float range = maxContentOffset(currentPage_);
         const float inset = 4.0F * density_;
         const float trackHeight = contentFrame_.height - 2.0F * inset;
         if (range <= 0.0F || trackHeight <= 0.0F || web.empty() ||
             web.left() >= contentFrame_.right() || web.right() <= contentFrame_.left()) return;
         const float thumbHeight = std::min(trackHeight, std::max(18.0F * density_,
-            trackHeight * contentFrame_.height / (kDocumentHeight * density_)));
+            trackHeight * contentFrame_.height / pageDocumentHeight(currentPage_)));
         const float y = contentFrame_.top() + inset +
             (trackHeight - thumbHeight) * contentOffsets_[currentPage_] / range;
         canvas.pushClip(frame_);
@@ -625,6 +645,7 @@ private:
 
     // Header 收缩量由各页共享。页内偏移各自保存，切回时恢复，单位均为物理像素。
     std::array<float, kPageCount> contentOffsets_{};
+    float resumeNewsOffset_ = 0.0F;
     // currentPage_ 是已选中的目标页。pageProgress_ 是画面位置，可落在两个整数页之间。
     int currentPage_ = 0;
     float pageProgress_ = 0.0F;

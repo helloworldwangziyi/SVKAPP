@@ -2,7 +2,7 @@ import display from '@ohos.display';
 import displaySync from '@ohos.graphics.displaySync';
 import { CanvasRenderer } from '../host/CanvasRenderer';
 import { FrameHost, runtimeHost } from '../host/RuntimeHost';
-import { WebComponentEntry, WebComponentHost, WebComponentState } from '../host/WebComponentHost';
+import { WebComponentEntry, WebComponentHost, WebComponentState, WebHit, WebInputMode } from '../host/WebComponentHost';
 
 @Entry
 @Component
@@ -26,7 +26,8 @@ struct Index {
   private areaWidth: number = 0;
   private areaHeight: number = 0;
   private activePointer: number = -1;
-  private multiTouch: boolean = false;
+  private webTouch: WebComponentEntry | null = null;
+  private touchEpoch: number = 0;
 
   @State private webComponents: WebComponentEntry[] = [];
 
@@ -44,6 +45,8 @@ struct Index {
   }
 
   onPageHide(): void {
+    this.activePointer = -1;
+    this.webTouch = null;
     this.frameSync.stop();
     this.frameScheduled = false;
     runtimeHost.pause();
@@ -92,7 +95,13 @@ struct Index {
         if (!state.visible) continue;
         entry = new WebComponentEntry(routeId, state);
       } else {
-        entry.state = state;
+        const scrollChanged = entry.interaction.scrollY !== state.scrollY;
+        entry.interaction.scrollY = state.scrollY;
+        if (this.sameWebFrame(entry.state, state)) {
+          if (scrollChanged) entry.interaction.scrollListener(state.scrollY);
+        } else {
+          entry.state = state;
+        }
       }
       entries.set(state.viewId, entry);
       next.push(entry);
@@ -104,39 +113,73 @@ struct Index {
     }
   }
 
-  private touch(action: number, id: number, x: number, y: number): void {
-    runtimeHost.touch(action, id, x, y, Date.now() / 1000.0);
+  private sameWebFrame(current: WebComponentState, next: WebComponentState): boolean {
+    return current.left === next.left && current.top === next.top &&
+      current.width === next.width && current.height === next.height &&
+      current.clipLeft === next.clipLeft && current.clipTop === next.clipTop &&
+      current.clipRight === next.clipRight && current.clipBottom === next.clipBottom &&
+      current.visible === next.visible && current.fitContent === next.fitContent &&
+      current.inputMode === next.inputMode && current.background === next.background &&
+      current.html === next.html && current.url === next.url;
+  }
+
+  private findWebEntry(x: number, y: number): WebComponentEntry | null {
+    for (let index = this.webComponents.length - 1; index >= 0; --index) {
+      const entry = this.webComponents[index];
+      const state = entry.state;
+      if (state.visible && x >= state.left && x < state.left + state.width &&
+        y >= state.top && y < state.top + state.height &&
+        x >= state.clipLeft && x < state.clipRight && y >= state.clipTop && y < state.clipBottom) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
+  private interceptTouch(event: TouchEvent): HitTestMode {
+    if (this.activePointer >= 0 || event.changedTouches.length === 0) return HitTestMode.Block;
+    const touch = event.changedTouches[0];
+    const entry = this.findWebEntry(vp2px(touch.x), vp2px(touch.y));
+    if (entry === null || entry.state.inputMode === WebInputMode.Scene) return HitTestMode.Block;
+    // 固定的全屏层与 Web 同时收到候选序列。移动中的 Web 局部坐标不能用于计算拖动。
+    return entry.state.inputMode === WebInputMode.Coordinated ? HitTestMode.Transparent : HitTestMode.None;
   }
 
   private handleTouch(event: TouchEvent): void {
-    if (event.changedTouches.length === 0) return;
-    const touch = event.changedTouches[0];
-    const x = vp2px(touch.x);
-    const y = vp2px(touch.y);
-    if (event.type === TouchType.Down && event.touches.length > 1) {
-      if (!this.multiTouch && this.activePointer >= 0) this.touch(3, this.activePointer, x, y);
-      this.multiTouch = true;
-      return;
+    const down = event.type === TouchType.Down;
+    const sampleTime = event.timestamp / 1e9;
+    if (down && event.touches.length === 1) {
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      this.activePointer = touch.id;
+      // 输入用原始采样间隔计算速度，只在 Down 对齐动画帧使用的秒时钟。
+      this.touchEpoch = Date.now() / 1000 - sampleTime;
+      const entry = this.findWebEntry(vp2px(touch.x), vp2px(touch.y));
+      this.webTouch = entry?.state.inputMode === WebInputMode.Coordinated ? entry : null;
+      if (this.webTouch !== null) this.webTouch.interaction.hit = WebHit.Unknown;
     }
-    switch (event.type) {
-      case TouchType.Down:
-        this.activePointer = touch.id;
-        this.multiTouch = false;
-        this.touch(0, touch.id, x, y);
-        break;
-      case TouchType.Move:
-        if (!this.multiTouch && this.activePointer >= 0) this.touch(1, this.activePointer, x, y);
-        break;
-      case TouchType.Up:
-        if (!this.multiTouch && this.activePointer >= 0) this.touch(2, this.activePointer, x, y);
-        this.activePointer = -1;
-        this.multiTouch = false;
-        break;
-      case TouchType.Cancel:
-        if (this.activePointer >= 0) this.touch(3, this.activePointer, x, y);
-        this.activePointer = -1;
-        this.multiTouch = false;
-        break;
+    if (this.activePointer < 0) return;
+    const cancel = event.type === TouchType.Cancel || event.touches.length > 1;
+    const touch = event.changedTouches.find((sample: TouchObject) => sample.id === this.activePointer);
+    if (!touch && !cancel) return;
+    let action = 3;
+    if (!cancel) {
+      if (down) action = 0;
+      else if (event.type === TouchType.Move) action = 1;
+      else if (event.type === TouchType.Up) action = 2;
+    }
+    const x = touch ? vp2px(touch.x) : 0;
+    const y = touch ? vp2px(touch.y) : 0;
+    const time = this.touchEpoch + sampleTime;
+    if (this.webTouch !== null) {
+      const interaction = this.webTouch.interaction;
+      interaction.owner = runtimeHost.webTouch(action, this.activePointer, x, y, time, interaction.hit);
+    } else {
+      runtimeHost.touch(action, this.activePointer, x, y, time);
+    }
+    if (action === 2 || action === 3) {
+      this.activePointer = -1;
+      this.webTouch = null;
     }
   }
 
@@ -157,14 +200,17 @@ struct Index {
         })
 
       ForEach(this.webComponents, (entry: WebComponentEntry) => {
-        WebComponentHost({ entry: entry })
+        WebComponentHost({
+          entry: entry,
+          onDocumentHeight: (viewId: number, height: number) => runtimeHost.setWebDocumentHeight(viewId, height),
+        })
       }, (entry: WebComponentEntry) => entry.key)
 
       Canvas(this.overlayRenderer.context)
         .width('100%')
         .height('100%')
         .backgroundColor('#00000000')
-        .hitTestBehavior(HitTestMode.Block)
+        .onTouchIntercept((event: TouchEvent) => this.interceptTouch(event))
         .onTouch((event: TouchEvent) => this.handleTouch(event))
         .onReady(() => this.requestFrame())
     }

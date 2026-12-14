@@ -1,5 +1,18 @@
 import webview from '@ohos.web.webview';
-import { RectShape } from '@kit.ArkUI';
+import svkNative from 'libsvkapp.so';
+
+// 数值与 core 的 WebInputMode、GestureOwner、WebHit 一致。
+export enum WebInputMode { Native, Coordinated, Scene }
+export enum GestureOwner { Pending, Web, Scene }
+export enum WebHit { Unknown, Content, Horizontal }
+
+// 手势和控制器滚动不参与 ArkUI 的布局观察。
+class WebInteraction {
+  hit: WebHit = WebHit.Unknown;
+  owner: GestureOwner = GestureOwner.Web;
+  scrollY: number = 0;
+  scrollListener: (scrollY: number) => void = () => {};
+}
 
 // 来自同一 C++ 帧的物理像素坐标。left/top 已包含文档平移，clip 仍是视口坐标。
 export interface WebComponentState {
@@ -14,6 +27,7 @@ export interface WebComponentState {
   clipBottom: number;
   visible: boolean;
   fitContent: boolean;
+  inputMode: WebInputMode;
   scrollY: number;
   background: number;
   html: string;
@@ -24,30 +38,65 @@ export interface WebComponentState {
 export class WebComponentEntry {
   readonly key: string;
   state: WebComponentState;
+  readonly interaction: WebInteraction = new WebInteraction();
 
   constructor(routeId: number, state: WebComponentState) {
     this.key = `${routeId}:${state.viewId}`;
     this.state = state;
+    this.interaction.scrollY = state.scrollY;
+  }
+}
+
+class WebBridge {
+  interaction: WebInteraction | null = null;
+  contentListener: (range: number) => void = () => {};
+
+  setHorizontalTarget(horizontal: boolean): number {
+    if (this.interaction === null) return GestureOwner.Web;
+    this.interaction.hit = horizontal ? WebHit.Horizontal : WebHit.Content;
+    return this.interaction.owner;
+  }
+
+  gestureOwner(): number {
+    return this.interaction?.owner ?? GestureOwner.Web;
+  }
+
+  onContentChanged(range: number): void {
+    this.contentListener(range);
   }
 }
 
 @Component
 export struct WebComponentHost {
   @ObjectLink @Watch('updateWebContent') entry: WebComponentEntry;
+  onDocumentHeight: (viewId: number, height: number) => void = () => {};
   private controller: webview.WebviewController = new webview.WebviewController();
+  private bridge: WebBridge = new WebBridge();
   private attached: boolean = false;
   private active: boolean = false;
   private loadedHtml: string | null = null;
   private loadedUrl: string | null = null;
   private appliedScrollY: number = -1;
+  private reportedHeight: number = -1;
+  private documentRange: number = -1;
 
   aboutToAppear(): void {
     this.active = true;
+    this.bridge.interaction = this.entry.interaction;
+    this.entry.interaction.scrollListener = (scrollY: number) => this.applyScrollY(scrollY);
+    this.bridge.contentListener = (range: number) => {
+      if (!Number.isFinite(range) || range < 0) return;
+      this.documentRange = range;
+      this.reportDocumentHeight();
+    };
   }
 
   aboutToDisappear(): void {
     this.active = false;
     this.attached = false;
+    this.bridge.interaction = null;
+    this.bridge.contentListener = () => {};
+    this.entry.interaction.scrollListener = () => {};
   }
 
   private updateWebContent(): void {
@@ -57,6 +106,8 @@ export struct WebComponentHost {
       if (state.url.length > 0 && this.loadedUrl !== state.url) {
         this.controller.loadUrl(state.url);
         this.loadedUrl = state.url;
+        this.reportedHeight = -1;
+        this.documentRange = -1;
         this.loadedHtml = null;
         this.appliedScrollY = -1;
       } else if (state.url.length === 0 && (this.loadedUrl !== null || this.loadedHtml !== state.html)) {
@@ -66,44 +117,98 @@ export struct WebComponentHost {
         this.loadedHtml = state.html;
         this.appliedScrollY = -1;
       }
-      if (!state.fitContent && Math.abs(this.appliedScrollY - state.scrollY) > 0.5) {
-        this.controller.scrollTo(0, px2vp(state.scrollY), 0);
-        this.appliedScrollY = state.scrollY;
-      }
+      this.applyScrollY(this.entry.interaction.scrollY);
     } catch (error) {
       console.error(`SVKApp Web update failed: ${JSON.stringify(error)}`);
     }
   }
 
+  private applyScrollY(scrollY: number): void {
+    if (!this.active || !this.attached || !this.entry.state.visible || this.entry.state.fitContent) return;
+    if (Math.abs(this.appliedScrollY - scrollY) <= 0.5) return;
+    try {
+      this.controller.scrollTo(0, px2vp(scrollY), 0);
+      this.appliedScrollY = scrollY;
+    } catch (error) {
+      console.error(`SVKApp Web scroll failed: ${JSON.stringify(error)}`);
+    }
+  }
+
+  private reportDocumentHeight(settled: boolean = false): void {
+    if (!this.active || !this.attached || this.entry.state.url.length === 0) return;
+    try {
+      const state = this.entry.state;
+      // ArkWeb 在路由重建时可能短暂返回上一份文档的高度。优先取当前 DOM 的排版结果。
+      if (this.documentRange < 0 && !settled) return;
+      const height = this.documentRange >= 0 ? state.height + state.width * this.documentRange :
+        vp2px(this.controller.getPageHeight());
+      if (!Number.isFinite(height) || height <= 0 || height === this.reportedHeight) return;
+      if (this.reportedHeight < 0 && state.inputMode !== WebInputMode.Native) {
+        this.appliedScrollY = -1;
+        this.applyScrollY(this.entry.interaction.scrollY);
+      }
+      this.reportedHeight = height;
+      this.onDocumentHeight(this.entry.state.viewId, height);
+    } catch (error) {
+      console.error(`SVKApp Web height failed: ${JSON.stringify(error)}`);
+    }
+  }
+
+  private installInputBridge(): void {
+    const coordinated = this.entry.state.inputMode !== WebInputMode.Native;
+    this.controller.runJavaScript(`${svkNative.webInputScript}(${coordinated})`)
+      .catch((error: Error) => {
+        console.error(`SVKApp Web input bridge failed: ${error.message}`);
+      });
+  }
+
   build() {
     Stack() {
-      Web({ src: 'about:blank', controller: this.controller, renderMode: RenderMode.SYNC_RENDER })
+      Web({
+        src: 'about:blank',
+        controller: this.controller,
+        renderMode: this.entry.state.fitContent ? RenderMode.SYNC_RENDER : RenderMode.ASYNC_RENDER,
+      })
         .width(px2vp(Math.round(this.entry.state.width)))
         .height(this.entry.state.fitContent ? 'auto' : px2vp(Math.round(this.entry.state.height)))
         .layoutMode(this.entry.state.fitContent ? WebLayoutMode.FIT_CONTENT : WebLayoutMode.NONE)
-        .position({ x: 0, y: 0 })
-        .translate({ x: px2vp(this.entry.state.left), y: px2vp(this.entry.state.top) })
+        .position({
+          x: px2vp(this.entry.state.left - this.entry.state.clipLeft),
+          y: px2vp(this.entry.state.top - this.entry.state.clipTop),
+        })
         .backgroundColor(this.entry.state.background)
         .javaScriptAccess(this.entry.state.url.length > 0)
+        .javaScriptProxy({
+          object: this.bridge,
+          name: 'svkWeb',
+          methodList: ['setHorizontalTarget', 'gestureOwner', 'onContentChanged'],
+          controller: this.controller,
+        })
         .fileAccess(false)
         .horizontalScrollBarAccess(false)
         .verticalScrollBarAccess(false)
+        .overScrollMode(OverScrollMode.NEVER)
         .onControllerAttached(() => {
           this.attached = true;
           setTimeout(() => this.updateWebContent(), 0);
         })
-        .onPageEnd(() => {
+        .onPageEnd((event) => {
+          if (event?.url === 'about:blank' && this.entry.state.url.length > 0) return;
           this.appliedScrollY = -1;
           this.updateWebContent();
+          const url = this.loadedUrl;
+          if (url === null) return;
+          this.installInputBridge();
+          setTimeout(() => {
+            if (this.active && this.loadedUrl === url) this.reportDocumentHeight(true);
+          }, 500);
         })
     }
     .alignContent(Alignment.TopStart)
-    .width('100%')
-    .height('100%')
-    .clipShape(new RectShape({
-      width: px2vp(this.entry.state.clipRight - this.entry.state.clipLeft),
-      height: px2vp(this.entry.state.clipBottom - this.entry.state.clipTop),
-    }).offset({ x: px2vp(this.entry.state.clipLeft), y: px2vp(this.entry.state.clipTop) }))
+    .position({ x: px2vp(this.entry.state.clipLeft), y: px2vp(this.entry.state.clipTop) })
+    .width(px2vp(Math.max(0, this.entry.state.clipRight - this.entry.state.clipLeft)))
+    .height(px2vp(Math.max(0, this.entry.state.clipBottom - this.entry.state.clipTop)))
+    .clip(true)
     .visibility(this.entry.state.visible ? Visibility.Visible : Visibility.Hidden)
   }
 }

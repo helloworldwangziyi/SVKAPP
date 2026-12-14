@@ -2,6 +2,7 @@
 #include <android/log.h>
 
 #include "svkapp/create_application.h"
+#include "web_input.h"
 
 #include <memory>
 #include <string>
@@ -20,6 +21,8 @@ AndroidHost* host(jlong pointer) {
 struct AndroidHost {
     JavaVM* vm = nullptr;
     jobject view = nullptr;
+    jmethodID requestFrameMethod = nullptr;
+    jmethodID scrollWebMethod = nullptr;
     std::unique_ptr<svk::Application> application;
     svk::Canvas canvas;
     svk::Canvas overlayCanvas;
@@ -28,6 +31,10 @@ struct AndroidHost {
     AndroidHost(JNIEnv* env, jobject hostView, float density) {
         env->GetJavaVM(&vm);
         view = env->NewGlobalRef(hostView);
+        jclass type = env->GetObjectClass(hostView);
+        requestFrameMethod = env->GetMethodID(type, "requestFrame", "()V");
+        scrollWebMethod = env->GetMethodID(type, "syncWebScroll", "(JFF)V");
+        env->DeleteLocalRef(type);
         svk::AppConfig config;
         config.density = density;
         config.requestFrame = [this] { requestFrame(); };
@@ -61,21 +68,27 @@ struct AndroidHost {
             __android_log_write(ANDROID_LOG_ERROR, kLogTag, "requestFrame: JNI environment unavailable");
             return;
         }
-        jclass type = env->GetObjectClass(view);
-        jmethodID method = env->GetMethodID(type, "requestFrame", "()V");
-        if (method != nullptr) env->CallVoidMethod(view, method);
-        env->DeleteLocalRef(type);
+        if (requestFrameMethod != nullptr) env->CallVoidMethod(view, requestFrameMethod);
         if (env->ExceptionCheck()) {
             env->ExceptionDescribe();
             env->ExceptionClear();
         }
     }
 
-    void syncWebComponents(JNIEnv* env) {
+    void syncWebComponents(JNIEnv* env, bool scrollOnly) {
         if (application == nullptr || view == nullptr) return;
+        if (scrollOnly && scrollWebMethod != nullptr) {
+            for (const auto& component : application->webComponents()) {
+                if (!component.visible()) continue;
+                env->CallVoidMethod(view, scrollWebMethod, static_cast<jlong>(component.viewId),
+                                    component.renderBounds().y, component.nativeScrollY());
+                if (env->ExceptionCheck()) return;
+            }
+            return;
+        }
         jclass type = env->GetObjectClass(view);
         jmethodID begin = env->GetMethodID(type, "beginWebFrame", "(J)V");
-        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JFFFFFFFFLjava/lang/String;FILjava/lang/String;)V");
+        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JFFFFFFFFLjava/lang/String;FILjava/lang/String;I)V");
         jmethodID end = env->GetMethodID(type, "endWebFrame", "()V");
         if (begin != nullptr && sync != nullptr && end != nullptr && !env->ExceptionCheck()) {
             env->CallVoidMethod(view, begin, static_cast<jlong>(application->currentRouteId()));
@@ -83,9 +96,10 @@ struct AndroidHost {
                 if (env->ExceptionCheck()) break;
                 const auto bounds = component.renderBounds();
                 const auto& clip = component.clipBounds;
-                jstring html = env->NewStringUTF(component.html.c_str());
+                // 隐藏节点只参与实例保留和层级排序，重新可见时再提交正文。
+                jstring html = env->NewStringUTF(component.visible() ? component.html.c_str() : "");
                 if (html == nullptr) break;
-                jstring url = env->NewStringUTF(component.url.c_str());
+                jstring url = env->NewStringUTF(component.visible() ? component.url.c_str() : "");
                 if (url == nullptr) {
                     env->DeleteLocalRef(html);
                     break;
@@ -93,7 +107,8 @@ struct AndroidHost {
                 env->CallVoidMethod(view, sync, static_cast<jlong>(component.viewId),
                                     bounds.x, bounds.y, bounds.width, bounds.height,
                                     clip.left(), clip.top(), clip.right(), clip.bottom(),
-                                    html, component.nativeScrollY(), static_cast<jint>(component.background), url);
+                                    html, component.nativeScrollY(), static_cast<jint>(component.background), url,
+                                    static_cast<jint>(component.inputMode));
                 env->DeleteLocalRef(url);
                 env->DeleteLocalRef(html);
             }
@@ -243,6 +258,29 @@ Java_com_svkapp_demo_NativeBridge_nativeTouch(
     return handled ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_svkapp_demo_NativeBridge_nativeWebTouch(
+    JNIEnv*, jclass, jlong pointer, jint action, jint pointerId,
+    jfloat x, jfloat y, jdouble timeSeconds, jint hit) {
+    auto* value = host(pointer);
+    if (value == nullptr) return static_cast<jint>(svk::GestureOwner::Web);
+    const svk::PointerEvent event{pointerAction(action), pointerId, svk::Point{x, y}, timeSeconds};
+    return static_cast<jint>(value->application->dispatchWebPointer(event, static_cast<svk::WebHit>(hit)));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_svkapp_demo_NativeBridge_nativeWebInputScript(JNIEnv* env, jclass) {
+    return env->NewStringUTF(svk::platform::kWebInputScript);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_svkapp_demo_NativeBridge_nativeSetWebDocumentHeight(
+    JNIEnv*, jclass, jlong pointer, jlong viewId, jfloat height) {
+    auto* value = host(pointer);
+    return value != nullptr && value->application->setWebDocumentHeight(
+        static_cast<svk::ViewId>(viewId), height) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_svkapp_demo_NativeBridge_nativeHandleBack(JNIEnv*, jclass, jlong pointer) {
     auto* value = host(pointer);
@@ -255,15 +293,17 @@ Java_com_svkapp_demo_NativeBridge_nativeHandleBack(JNIEnv*, jclass, jlong pointe
     return handled ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_com_svkapp_demo_NativeBridge_nativePrepareFrame(
     JNIEnv* env, jclass, jlong pointer, jdouble timeSeconds) {
     auto* value = host(pointer);
-    if (value == nullptr) return JNI_FALSE;
-    const bool needsFrame = value->application->render(value->canvas, timeSeconds, &value->overlayCanvas);
+    if (value == nullptr) return 0;
+    bool scrollOnly = false;
+    const bool needsFrame = value->application->render(value->canvas, timeSeconds, &value->overlayCanvas, &scrollOnly);
     value->logRoute("render");
-    value->syncWebComponents(env);
-    return needsFrame ? JNI_TRUE : JNI_FALSE;
+    value->syncWebComponents(env, scrollOnly);
+    // 与 NativeBridge 的帧标志一致，Overlay 每帧独立提交。
+    return (needsFrame ? 1 : 0) | (scrollOnly ? 0 : 2);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

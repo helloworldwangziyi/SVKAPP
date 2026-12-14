@@ -70,7 +70,6 @@ public:
 
         leftWeb_ = static_cast<svk::WebView*>(&addChild(std::make_unique<svk::WebView>(
             demo_ids::dualWebLeft, svk::WebUrl{demo::kSn2701RankUrl})));
-        leftWeb_->setDocumentHeight(kPanelDocumentHeight * density_);
         leftWeb_->setBackground(Color::rgba(237, 243, 251));
         rightWeb_ = static_cast<svk::WebView*>(&addChild(std::make_unique<svk::WebView>(
             demo_ids::dualWebRight,

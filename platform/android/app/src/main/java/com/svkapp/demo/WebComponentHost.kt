@@ -1,8 +1,11 @@
 package com.svkapp.demo
 
+import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
+import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -10,13 +13,96 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+// 数值与 core 的 WebInputMode、GestureOwner、WebHit 一致。
+internal enum class WebInputMode { Native, Coordinated, Scene }
+internal enum class GestureOwner { Pending, Web, Scene }
+internal enum class WebHit { Unknown, Content, Horizontal }
+
+internal class InteractiveWebView(context: Context) : WebView(context) {
+    var inputMode = WebInputMode.Native
+    // JavascriptInterface 运行在 WebView 的桥接线程，只交换命中结果和归属。
+    @Volatile var hit = WebHit.Unknown
+    @Volatile var owner = GestureOwner.Web
+
+    // 使用当前合成视口的物理像素范围，避免异步排版期间按过期文档高度滚出内容。
+    fun maxScrollY(): Int = (computeVerticalScrollRange() - computeVerticalScrollExtent()).coerceAtLeast(0)
+}
+
 // 同一 Route 内保持已创建的 WebView，按每帧的 View 身份和绘制顺序更新。
-class WebComponentHost(private val container: FrameLayout) {
-    private class Entry(val view: WebView) {
+class WebComponentHost(
+    private val container: FrameLayout,
+    private val onDocumentHeight: (Long, Float) -> Unit,
+) {
+    private class Entry(val view: InteractiveWebView) {
         var html: String? = null
         var url: String? = null
         var scrollY = 0
+        var reportedHeight = -1.0F
+        var visualRequest = 0L
+        private var preRaster = false
+        private val clip = Rect()
         var background: Int? = null
+        var left = 0.0F
+        var top = 0.0F
+        var right = 0.0F
+        var bottom = 0.0F
+        var clipLeft = 0.0F
+        var clipTop = 0.0F
+        var clipRight = 0.0F
+        var clipBottom = 0.0F
+
+        fun updateClip() {
+            val x0 = floor(clipLeft - left).toInt()
+            val y0 = floor(clipTop - top).toInt()
+            val x1 = ceil(clipRight - left).toInt()
+            val y1 = ceil(clipBottom - top).toInt()
+            if (clip.left == x0 && clip.top == y0 && clip.right == x1 && clip.bottom == y1) return
+            clip.set(x0, y0, x1, y1)
+            view.clipBounds = clip
+        }
+
+        fun setPreRasterEnabled(enabled: Boolean) {
+            if (preRaster == enabled) return
+            view.settings.offscreenPreRaster = enabled
+            preRaster = enabled
+        }
+
+        fun applyScroll(offset: Int) {
+            if (scrollY == offset && view.inputMode == WebInputMode.Native) return
+            scrollY = offset
+            if (view.scrollY == offset) return
+            val target = offset.coerceIn(0, view.maxScrollY())
+            if (view.scrollY != target) view.scrollTo(view.scrollX, target)
+        }
+
+        fun contains(x: Float, y: Float): Boolean {
+            return view.visibility == View.VISIBLE &&
+                x >= left && x < right && y >= top && y < bottom &&
+                x >= clipLeft && x < clipRight && y >= clipTop && y < clipBottom
+        }
+    }
+
+    private class WebBridge(
+        private val view: InteractiveWebView,
+        private val contentChanged: () -> Unit,
+    ) {
+        @JavascriptInterface
+        fun setHorizontalTarget(horizontal: Boolean): Int {
+            view.hit = if (horizontal) WebHit.Horizontal else WebHit.Content
+            return view.owner.ordinal
+        }
+
+        @JavascriptInterface
+        fun gestureOwner(): Int = view.owner.ordinal
+
+        private var previousRange = -1.0
+
+        @JavascriptInterface
+        fun onContentChanged(range: Double) {
+            if (!range.isFinite() || range < 0.0 || range == previousRange) return
+            previousRange = range
+            contentChanged()
+        }
     }
 
     private var routeId = 0L
@@ -32,6 +118,7 @@ class WebComponentHost(private val container: FrameLayout) {
         seen.clear()
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
     fun sync(
         viewId: Long,
         left: Float,
@@ -46,14 +133,27 @@ class WebComponentHost(private val container: FrameLayout) {
         scrollY: Float,
         background: Int,
         url: String,
+        inputMode: Int,
     ) {
         seen.add(viewId)
         if (clipRight <= clipLeft || clipBottom <= clipTop) {
-            entries[viewId]?.view?.visibility = View.INVISIBLE
+            entries[viewId]?.let { entry ->
+                entry.setPreRasterEnabled(false)
+                entry.view.visibility = View.INVISIBLE
+            }
             return
         }
         val entry = entries.getOrPut(viewId) { createWebView(viewId) }
         val view = entry.view
+        view.inputMode = WebInputMode.entries[inputMode]
+        entry.left = left
+        entry.top = top
+        entry.right = left + width
+        entry.bottom = top + height
+        entry.clipLeft = clipLeft
+        entry.clipTop = clipTop
+        entry.clipRight = clipRight
+        entry.clipBottom = clipBottom
         val pixelWidth = width.roundToInt()
         val pixelHeight = height.roundToInt()
         val params = view.layoutParams
@@ -63,31 +163,44 @@ class WebComponentHost(private val container: FrameLayout) {
         }
         view.translationX = left
         view.translationY = top
-        val clip = Rect(
-            floor(clipLeft - left).toInt(),
-            floor(clipTop - top).toInt(),
-            ceil(clipRight - left).toInt(),
-            ceil(clipBottom - top).toInt(),
-        )
-        if (view.clipBounds != clip) view.clipBounds = clip
+        entry.updateClip()
         if (entry.background != background) {
             entry.background = background
             view.setBackgroundColor(background)
         }
-        entry.scrollY = scrollY.roundToInt()
         val remote = url.isNotEmpty()
-        if (view.settings.javaScriptEnabled != remote) view.settings.javaScriptEnabled = remote
+        // 只预绘当前可见、尺寸受限的联动视口，Header 收起时底部新露出的区域可直接合成。
+        entry.setPreRasterEnabled(remote && view.inputMode == WebInputMode.Coordinated &&
+            pixelWidth <= container.width && pixelHeight <= container.height)
         if (remote && entry.url != url) {
+            view.settings.javaScriptEnabled = true
             entry.url = url
             entry.html = null
+            entry.reportedHeight = -1.0F
             view.loadUrl(url)
         } else if (!remote && (entry.url != null || entry.html != html)) {
+            view.settings.javaScriptEnabled = false
             entry.url = null
             entry.html = html
+            entry.reportedHeight = -1.0F
             view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         }
-        if (view.scrollY != entry.scrollY) view.scrollTo(0, entry.scrollY)
+        entry.applyScroll(scrollY.roundToInt())
+        val wasHidden = view.visibility != View.VISIBLE
         view.visibility = View.VISIBLE
+        if (wasHidden && remote) requestContentHeight(viewId, entry)
+    }
+
+    // 与上一帧共享实例和裁剪视口。固定视口只滚内部，整页平移时同步更新命中和局部裁剪。
+    fun syncScroll(viewId: Long, top: Float, scrollY: Float) {
+        val entry = entries[viewId] ?: return
+        if (top != entry.top) {
+            entry.bottom += top - entry.top
+            entry.top = top
+            entry.view.translationY = top
+            entry.updateClip()
+        }
+        entry.applyScroll(scrollY.roundToInt())
     }
 
     fun endFrame() {
@@ -99,6 +212,14 @@ class WebComponentHost(private val container: FrameLayout) {
             for (viewId in nextOrder) entries.getValue(viewId).view.bringToFront()
             mountedOrder = nextOrder
         }
+    }
+
+    internal fun findWebView(x: Float, y: Float): InteractiveWebView? {
+        for (viewId in mountedOrder.asReversed()) {
+            val entry = entries[viewId] ?: continue
+            if (entry.contains(x, y)) return entry.view
+        }
+        return null
     }
 
     fun pause() {
@@ -118,7 +239,7 @@ class WebComponentHost(private val container: FrameLayout) {
     }
 
     private fun createWebView(viewId: Long): Entry {
-        val view = WebView(container.context)
+        val view = InteractiveWebView(container.context)
         view.settings.javaScriptEnabled = false
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
@@ -128,16 +249,48 @@ class WebComponentHost(private val container: FrameLayout) {
         view.isVerticalScrollBarEnabled = false
         view.isHorizontalScrollBarEnabled = false
         val entry = Entry(view)
+        view.addJavascriptInterface(WebBridge(view) {
+            view.post { requestContentHeight(viewId, entry) }
+        }, "svkWeb")
+        view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                requestContentHeight(viewId, entry)
+            }
+        }
         view.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                if (entries[viewId] === entry) view.scrollTo(0, entry.scrollY)
+                if (entries[viewId] !== entry) return
+                if (entry.url == null) return
+                val coordinated = entry.view.inputMode != WebInputMode.Native
+                view.evaluateJavascript("${NativeBridge.nativeWebInputScript()}($coordinated)", null)
+                requestContentHeight(viewId, entry)
             }
         }
         container.addView(view)
         return entry
     }
 
-    private fun removeWebView(view: WebView) {
+    // DOM 通知可能早于 Chromium 更新原生滚动范围。只在相应的页面状态可绘制后回报，
+    // 期间若换页、移除节点或又发生重排，旧回调作废。
+    private fun requestContentHeight(viewId: Long, entry: Entry) {
+        val view = entry.view
+        if (entries[viewId] !== entry || entry.url == null || view.visibility != View.VISIBLE) return
+        val source = entry.url
+        view.postVisualStateCallback(++entry.visualRequest, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (entries[viewId] !== entry || source != entry.url || entry.visualRequest != requestId) return
+                if (view.height <= 0 || view.visibility != View.VISIBLE) return
+                // 首次同步时文档可能尚未排版。即便高度和离开 Route 时相同，也要重试原偏移。
+                entry.applyScroll(entry.scrollY)
+                val height = view.height.toFloat() + view.maxScrollY()
+                if (entry.reportedHeight == height) return
+                entry.reportedHeight = height
+                onDocumentHeight(viewId, height)
+            }
+        })
+    }
+
+    private fun removeWebView(view: InteractiveWebView) {
         container.removeView(view)
         view.destroy()
     }

@@ -1,10 +1,14 @@
 #include "svk/application.h"
 
+#include "svk/web_view.h"
+
+#include <cmath>
 #include <utility>
 
 namespace svk {
 
-Application::Application(AppConfig config) : config_(std::move(config)), navigator_(*this) {}
+Application::Application(AppConfig config)
+    : config_(std::move(config)), navigator_(*this), input_(config_.density) {}
 
 Application::~Application() {
     input_.cancel();
@@ -54,7 +58,8 @@ bool Application::handleBack() {
     return true;
 }
 
-bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanvas) {
+bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanvas, bool* webScrollOnly) {
+    if (webScrollOnly != nullptr) *webScrollOnly = false;
     flushNavigation();
     syncInputRoot();
     Scene* scene = navigator_.current();
@@ -70,15 +75,21 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
         root.layout(safeFrame_);
     }
 
-    canvas.clear();
-    canvas.drawRect(Rect{0.0F, 0.0F, viewportWidth_, viewportHeight_}, Color::rgba(248, 249, 252));
-    root.draw(canvas);
+    if (webScrollOnly != nullptr && !viewportDirty_ && renderedRoute_ == currentRouteId() &&
+        root.dirtyFlags() == DirtyWebScroll && !canvas.commands().empty()) {
+        *webScrollOnly = true;
+    } else {
+        canvas.clear();
+        canvas.drawRect(Rect{0.0F, 0.0F, viewportWidth_, viewportHeight_}, Color::rgba(248, 249, 252));
+        root.draw(canvas);
+    }
     if (overlayCanvas != nullptr) {
         overlayCanvas->clear();
         scene->drawOverlay(*overlayCanvas);
     }
     webComponents_.clear();
     root.collectWebComponents(webComponents_, root.frame());
+    renderedRoute_ = currentRouteId();
     root.clearDirty();
     viewportDirty_ = false;
     return !paused_ && scene->needsFrame();
@@ -113,6 +124,24 @@ void Application::popScene() {
 
 View* Application::findView(ViewId id) const {
     return navigator_.current() == nullptr ? nullptr : navigator_.current()->root().findView(id);
+}
+
+GestureOwner Application::dispatchWebPointer(const PointerEvent& event, WebHit hit) {
+    if (paused_ || navigator_.current() == nullptr) return GestureOwner::Web;
+    syncInputRoot();
+    const auto owner = input_.dispatchWeb(event, hit);
+    flushNavigation();
+    return owner;
+}
+
+bool Application::setWebDocumentHeight(ViewId id, float height) {
+    auto* webView = dynamic_cast<WebView*>(findView(id));
+    if (webView == nullptr || !std::isfinite(height)) return false;
+    const float updated = std::max(0.0F, height);
+    if (webView->documentHeight() == updated) return true;
+    webView->setDocumentHeight(updated);
+    webView->requestLayout();
+    return true;
 }
 
 void Application::flushNavigation() {

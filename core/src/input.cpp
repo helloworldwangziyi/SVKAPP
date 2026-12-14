@@ -4,6 +4,20 @@
 
 namespace svk {
 
+void DragGesture::begin(Point origin, float density) {
+    origin_ = origin;
+    slop_ = 8.0F * density;
+    axis_ = DragAxis::Pending;
+}
+
+DragAxis DragGesture::move(Point position) {
+    if (axis_ != DragAxis::Pending) return axis_;
+    const float dx = std::abs(position.x - origin_.x);
+    const float dy = std::abs(position.y - origin_.y);
+    if (std::max(dx, dy) >= slop_) axis_ = dx > dy ? DragAxis::Horizontal : DragAxis::Vertical;
+    return axis_;
+}
+
 InputDispatcher::~InputDispatcher() {
     cancel();
 }
@@ -24,9 +38,11 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
             return false;
         }
         if (root_ == nullptr) return false;
+        webOwner_ = GestureOwner::Web;
         target_ = root_->hitTest(event.position);
         if (target_ == nullptr) return false;
         pointerId_ = event.pointerId;
+        drag_.begin(event.position, density_);
         ++gestureGeneration_;
         if (!target_->onPointerEvent(event)) {
             target_ = nullptr;
@@ -46,6 +62,7 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
     if (target_ == nullptr || event.pointerId != pointerId_) return false;
     View* target = target_;
     if (event.action == PointerAction::Up) {
+        webOwner_ = GestureOwner::Web;
         target_ = nullptr;
         pointerId_ = -1;
         return target->onPointerEvent(event);
@@ -54,10 +71,45 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
         cancel(event.timeSeconds);
         return true;
     }
-    return target->onPointerEvent(event);
+    auto move = event;
+    move.axis = drag_.move(event.position);
+    return target->onPointerEvent(move);
+}
+
+GestureOwner InputDispatcher::dispatchWeb(const PointerEvent& event, WebHit hit) {
+    if (event.action == PointerAction::Down) {
+        // 立即打断惯性，保留真实按下时刻。尚未判定时不产生滚动或点击。
+        webOwner_ = dispatch(event) ? GestureOwner::Pending : GestureOwner::Web;
+        return webOwner_;
+    }
+    if (rejectedPointerId_ >= 0) {
+        dispatch(event);
+        return GestureOwner::Web;
+    }
+    if (!active() || event.pointerId != pointerId_) return GestureOwner::Web;
+    if (webOwner_ == GestureOwner::Pending) {
+        if (event.action != PointerAction::Move) {
+            cancel(event.timeSeconds);
+            return GestureOwner::Web;
+        }
+        const auto axis = drag_.move(event.position);
+        if (axis == DragAxis::Pending || (axis == DragAxis::Horizontal && hit == WebHit::Unknown)) {
+            return GestureOwner::Pending;
+        }
+        if (axis == DragAxis::Horizontal && hit == WebHit::Horizontal) {
+            cancel(event.timeSeconds);
+            return GestureOwner::Web;
+        }
+        webOwner_ = GestureOwner::Scene;
+    }
+    if (webOwner_ != GestureOwner::Scene) return GestureOwner::Web;
+    dispatch(event);
+    return GestureOwner::Scene;
 }
 
 void InputDispatcher::cancel(double timeSeconds) {
+    rejectedPointerId_ = -1;
+    webOwner_ = GestureOwner::Web;
     if (target_ == nullptr) return;
     View* target = target_;
     const int32_t pointerId = pointerId_;

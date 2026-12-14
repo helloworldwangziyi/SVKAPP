@@ -10,6 +10,6 @@ add_subdirectory("${SVKAPP_ROOT}/core" "${CMAKE_BINARY_DIR}/svk_core")
 add_subdirectory("${SVKAPP_ROOT}/app" "${CMAKE_BINARY_DIR}/svk_app")
 
 add_library(svkapp SHARED android_bridge.cpp)
-target_include_directories(svkapp PRIVATE "${SVKAPP_ROOT}/app/include")
+target_include_directories(svkapp PRIVATE "${SVKAPP_ROOT}/app/include" "${SVKAPP_ROOT}/platform")
 target_link_libraries(svkapp PRIVATE svk_app android log)
 target_compile_options(svkapp PRIVATE -Wall -Wextra -Werror)

@@ -34,8 +34,17 @@ export class RuntimeHost {
     if (this.app !== null) svkNative.setViewport(this.app, width, height, 0, 0, 0, 0);
   }
 
-  touch(action: number, pointerId: number, x: number, y: number, timeSeconds: number): void {
-    if (this.app !== null) svkNative.touch(this.app, action, pointerId, x, y, timeSeconds);
+  touch(action: number, pointerId: number, x: number, y: number, timeSeconds: number): boolean {
+    return this.app !== null && svkNative.touch(this.app, action, pointerId, x, y, timeSeconds);
+  }
+
+  webTouch(action: number, pointerId: number, x: number, y: number, time: number, hit: number): number {
+    if (this.app === null) return 1;
+    return svkNative.webTouch(this.app, action, pointerId, x, y, time, hit);
+  }
+
+  setWebDocumentHeight(viewId: number, height: number): void {
+    if (this.app !== null) svkNative.setWebDocumentHeight(this.app, viewId, height);
   }
 
   render(renderer: object, overlayRenderer: object, timeSeconds: number): boolean {

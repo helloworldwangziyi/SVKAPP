@@ -19,6 +19,8 @@ enum DirtyFlags : uint8_t {
     DirtyLayout = 1U << 0U,
     DirtyPaint = 1U << 1U,
     DirtyPlatform = 1U << 2U,
+    // 只有 Web 页内偏移变化。视口、层级、文档来源或可见性变化仍需完整同步。
+    DirtyWebScroll = 1U << 3U,
 };
 
 class ViewGroup;
