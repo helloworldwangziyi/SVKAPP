@@ -7,13 +7,17 @@
 
 namespace svk {
 
-// 平台按 Down 所在帧选择入口。独立网页、参与联动的网页、由 Scene 覆盖的区域分别处理。
+// 平台按 Down 所在帧选择入口：Native 由网页独占，Coordinated 在网页与 Scene 间判决，
+// Scene 完全交给 ViewTree。模式变化只影响之后的新手势，不改写现有会话。
 enum class WebInputMode { Native = 0, Coordinated = 1, Scene = 2 };
 
 // 一帧内有效的 Web 组件快照；字符串和几何由描述自有，平台在 UI 线程读取。
+// bounds、clipBounds 均使用固定宿主坐标；平台据此更新系统组件，而不是另算一套布局。
 struct WebComponentDescriptor {
     uint64_t viewId = 0;
+    // 未应用整页平移前的逻辑视口。
     Rect bounds;
+    // 与全部祖先裁剪相交后的可见范围；为空时仍保留描述，供平台复用已创建实例。
     Rect clipBounds;
     float scrollY = 0.0F;
     std::string html;
@@ -25,7 +29,9 @@ struct WebComponentDescriptor {
     WebInputMode inputMode = WebInputMode::Native;
 
     bool visible() const { return !clipBounds.empty(); }
+    // 已知完整高度的本地文档移动整个 WebView；URL 文档保持视口位置并滚动系统内部内容。
     bool usesDocumentTranslation() const { return documentHeight > 0.0F && url.empty(); }
+    // 实际提交给平台的物理几何，包含本地文档平移和完整排版高度。
     Rect renderBounds() const {
         if (!usesDocumentTranslation()) return bounds;
         return Rect{bounds.x, bounds.y - scrollY, bounds.width, std::max(bounds.height, documentHeight)};

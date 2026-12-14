@@ -58,6 +58,7 @@ void View::invalidate() {
 
 void View::markDirty(uint8_t flags) {
     const uint8_t updated = static_cast<uint8_t>(dirtyFlags_ | flags);
+    // 已包含相同 dirty 时停止上传，同帧多次修改只触发必要的帧请求。
     if (updated == dirtyFlags_) return;
     dirtyFlags_ = updated;
     if (parent_ != nullptr) {

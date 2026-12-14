@@ -4,6 +4,8 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.View
 
+// 普通 View 承载整页自绘命令，不为 core 的每个 ViewNode 创建系统 View。
+// 它只适配安全区、原始触摸和 onDraw；Scene 状态、命中和导航全部留在 core。
 class NativeSceneView(context: Context) : View(context) {
     private var nativePointer = 0L
     private val renderer = CanvasRenderer()
@@ -44,6 +46,7 @@ class NativeSceneView(context: Context) : View(context) {
 
     private fun updateViewport() {
         if (destroyed || nativePointer == 0L || width <= 0 || height <= 0) return
+        // View 尺寸和系统 inset 在此统一转成物理像素；core 只从安全区布局一次。
         NativeBridge.nativeSetViewport(
             nativePointer,
             width.toFloat(),
@@ -69,6 +72,7 @@ class NativeSceneView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (destroyed) return false
         val timeSeconds = event.eventTime / 1000.0
+        // core 首版只跟踪一根活动指针；第二指按下先取消旧会话，避免取消后的 Up 形成点击。
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)

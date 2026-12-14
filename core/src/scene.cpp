@@ -45,6 +45,7 @@ void Navigator::requestPop() {
 
 bool Navigator::applyPending() {
     if (pending_ == Pending::None) return false;
+    // 先取出意图再执行生命周期，避免回调中的新导航意图被本次提交误清除。
     const Pending action = pending_;
     pending_ = Pending::None;
 

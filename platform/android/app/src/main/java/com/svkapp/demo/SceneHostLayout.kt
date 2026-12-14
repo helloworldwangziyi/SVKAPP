@@ -5,6 +5,9 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.widget.FrameLayout
 
+// Android 的唯一 Scene 物理宿主，不创建页面或决定导航。
+// 合成顺序固定为：主 Canvas（sceneView）→ 系统 Web（webLayer）→ 透明自绘 Overlay。
+// Choreographer 只在 core 请求或动画未结束时调度，静止页面不持续空转。
 class SceneHostLayout(context: Context) : FrameLayout(context) {
     private val sceneView = NativeSceneView(context)
     private val webLayer = FrameLayout(context)
@@ -22,8 +25,10 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
         if (running && nativePointer != 0L) {
             // 使用显示帧时间积分惯性，避免 UI 线程回调迟到造成相邻两帧位移忽大忽小。
+            // prepare 只生成快照；invalidate 后的系统 onDraw 再读取同一批 Canvas 命令。
             val flags = NativeBridge.nativePrepareFrame(nativePointer, frameTimeNanos / 1e9)
             frameScheduled = false
+            // Web 内部滚动帧保留主 Canvas，只移动 Web 并重画每帧都会变化的 Overlay。
             if (flags and NativeBridge.REDRAW_SCENE != 0) sceneView.invalidate()
             overlayView.invalidate()
             if (flags and NativeBridge.NEEDS_FRAME != 0) requestFrame()
@@ -88,6 +93,7 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
         return true
     }
 
+    // 可由 core 的 requestFrame 回调触发；frameScheduled 合并同一 VSync 前的重复请求。
     fun requestFrame() {
         if (running && !frameScheduled) {
             frameScheduled = true
@@ -137,6 +143,7 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
     }
 
     fun destroy() {
+        // 顺序保证 nativeDestroy 之后不会再有帧、Web 高度回报或 onDraw 使用旧句柄。
         stopFrames()
         webTouch = null
         webComponents.destroy()

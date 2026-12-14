@@ -62,6 +62,7 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
     if (target_ == nullptr || event.pointerId != pointerId_) return false;
     View* target = target_;
     if (event.action == PointerAction::Up) {
+        // Up 回调可能同步请求导航；先结束会话，避免旧目标在回调期间仍是活动所有者。
         webOwner_ = GestureOwner::Web;
         target_ = nullptr;
         pointerId_ = -1;

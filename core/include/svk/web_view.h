@@ -7,6 +7,7 @@
 
 namespace svk {
 
+// 用独立类型避免远程 URL 被误认为本地 HTML。
 struct WebUrl {
     std::string value;
 };

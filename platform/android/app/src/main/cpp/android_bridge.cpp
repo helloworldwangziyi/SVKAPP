@@ -14,10 +14,14 @@ constexpr const char* kLogTag = "SVKApp";
 
 struct AndroidHost;
 
+// Kotlin 的 Long 是 AndroidHost 的非拥有句柄；仅在 nativeCreate/nativeDestroy 之间有效。
+// 所有导出函数都由宿主 UI 线程调用，因此 core、JNI 回调和系统 View 不需要额外加锁。
 AndroidHost* host(jlong pointer) {
     return reinterpret_cast<AndroidHost*>(pointer);
 }
 
+// 每个 SceneHostLayout 对应一个 AndroidHost，拥有 Application、持久命令缓冲和 Kotlin 宿主全局引用。
+// 两个 Canvas 跨帧保存：主画面允许 Web 滚动帧复用，Overlay 每次 prepare 都重建。
 struct AndroidHost {
     JavaVM* vm = nullptr;
     jobject view = nullptr;
@@ -38,6 +42,7 @@ struct AndroidHost {
         svk::AppConfig config;
         config.density = density;
         config.requestFrame = [this] { requestFrame(); };
+        // Android 只提供 AppConfig；首页和全部公共页面均由跨平台入口装配。
         application = svkapp::createApplication(std::move(config));
     }
 
@@ -75,6 +80,8 @@ struct AndroidHost {
         }
     }
 
+    // 在 prepare 阶段同步同一帧的 Web 描述。完整帧用 begin/sync/end 界定实例生命周期；
+    // 滚动优化帧不增删组件，只更新可见实例的位置和系统内部滚动值。
     void syncWebComponents(JNIEnv* env, bool scrollOnly) {
         if (application == nullptr || view == nullptr) return;
         if (scrollOnly && scrollWebMethod != nullptr) {
@@ -220,6 +227,7 @@ svk::PointerAction pointerAction(jint action) {
 
 } // namespace
 
+// 句柄只由 SceneHostLayout 创建和销毁；销毁前必须停帧，销毁后立即清零，禁止迟到回调再解引用。
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_svkapp_demo_NativeBridge_nativeCreate(JNIEnv* env, jclass, jobject view, jfloat density) {
     return reinterpret_cast<jlong>(new AndroidHost(env, view, density));
@@ -293,6 +301,8 @@ Java_com_svkapp_demo_NativeBridge_nativeHandleBack(JNIEnv*, jclass, jlong pointe
     return handled ? JNI_TRUE : JNI_FALSE;
 }
 
+// 第一阶段：在一次 VSync 回调中推进 core，并保存主 Canvas、Overlay 和 Web 的一致快照。
+// 第二阶段由 nativeRender/nativeRenderOverlay 在系统 onDraw 中执行保存的命令，不再次推进状态。
 extern "C" JNIEXPORT jint JNICALL
 Java_com_svkapp_demo_NativeBridge_nativePrepareFrame(
     JNIEnv* env, jclass, jlong pointer, jdouble timeSeconds) {
@@ -302,7 +312,8 @@ Java_com_svkapp_demo_NativeBridge_nativePrepareFrame(
     const bool needsFrame = value->application->render(value->canvas, timeSeconds, &value->overlayCanvas, &scrollOnly);
     value->logRoute("render");
     value->syncWebComponents(env, scrollOnly);
-    // 与 NativeBridge 的帧标志一致，Overlay 每帧独立提交。
+    // 与 NativeBridge 的帧标志一致：bit 0 请求下一帧，bit 1 要求主 View 完整重绘。
+    // Web 滚动优化帧省略 bit 1；Overlay 无论哪种模式都独立提交。
     return (needsFrame ? 1 : 0) | (scrollOnly ? 0 : 2);
 }
 

@@ -17,9 +17,11 @@ enum class GestureOwner { Pending = 0, Web = 1, Scene = 2 };
 struct PointerEvent {
     PointerAction action = PointerAction::Cancel;
     int32_t pointerId = 0;
+    // 固定宿主坐标中的物理像素位置，不随 Header、分页或 Web 内容滚动改变原点。
     Point position;
+    // 与帧回调使用同一宿主时钟，单位秒；速度采样和动画共用该时间轴。
     double timeSeconds = 0.0;
-    // 由分发器在 Move 时填入。平台只传固定宿主坐标，不能使用随内容移动的局部坐标。
+    // 由分发器在 Move 时填入。平台只传原始事件，不自行覆盖手势方向。
     DragAxis axis = DragAxis::Pending;
 };
 
@@ -35,21 +37,27 @@ private:
     DragAxis axis_ = DragAxis::Pending;
 };
 
-// InputDispatcher 只在宿主 UI 线程调用。Down 命中的 View 拥有整段会话，导航或销毁前必须 cancel。
+// InputDispatcher 只在宿主 UI 线程调用。Down 命中的 View 拥有整段会话，
+// 后续 Move/Up/Cancel 不重新命中；导航、根节点更换或销毁前必须 cancel。
+// root 和 target 都是借用指针，其所有者必须保证在取消或销毁分发器前对象仍有效。
 class InputDispatcher {
 public:
     explicit InputDispatcher(float density = 1.0F) : density_(density) {}
     ~InputDispatcher();
 
+    // 根节点变化会先取消旧会话。传入 nullptr 只清空输入入口，不取得 root 所有权。
     void setRoot(View* root);
+    // 返回目标是否接收事件；第二根手指会取消当前会话，并封锁到该手指抬起。
     bool dispatch(const PointerEvent& event);
-    // 联动 Web 用此入口提交完整序列。Pending 保留网页点击，Scene 接管时平台取消网页手势。
-    // 无接收者或网页独占时返回 Web，不再向 Scene 转交这段手势。
+    // 联动 Web 用此入口提交完整序列。Pending 保留网页点击且暂不滚动 Scene；
+    // Scene 接管时平台取消网页手势，Web 表示网页独占，本段不再转交 Scene。
     GestureOwner dispatchWeb(const PointerEvent& event, WebHit hit);
+    // 幂等取消。目标先失效再收到 Cancel，防止 Cancel 回调重入时已销毁对象仍被记录为所有者。
     void cancel(double timeSeconds = 0.0);
 
     bool active() const { return target_ != nullptr; }
     int32_t pointerId() const { return pointerId_; }
+    // 每次成功 Down 和 Cancel 都递增，用于识别旧输入会话。
     uint64_t gestureGeneration() const { return gestureGeneration_; }
     View* target() const { return target_; }
 

@@ -65,16 +65,19 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
     Scene* scene = navigator_.current();
     if (scene == nullptr) return false;
 
+    // 动画只推进状态并标 dirty；onFrame 提交的导航必须在读取 root 前落定。
     scene->onFrame(timeSeconds);
     flushNavigation();
     syncInputRoot();
     scene = navigator_.current();
     View& root = scene->root();
+    // 当前实现按根子树整体重排，布局结果同时供自绘、命中和 Web 几何使用。
     if (viewportDirty_ || (root.dirtyFlags() & DirtyLayout) != 0U) {
         root.measure(Constraints::tight(Size{safeFrame_.width, safeFrame_.height}));
         root.layout(safeFrame_);
     }
 
+    // 仅 Web 内部偏移变化时保留主命令缓冲区，Overlay 和 Web 描述仍在下方完整更新。
     if (webScrollOnly != nullptr && !viewportDirty_ && renderedRoute_ == currentRouteId() &&
         root.dirtyFlags() == DirtyWebScroll && !canvas.commands().empty()) {
         *webScrollOnly = true;
@@ -146,6 +149,7 @@ bool Application::setWebDocumentHeight(ViewId id, float height) {
 
 void Application::flushNavigation() {
     if (!navigator_.hasPending()) return;
+    // 所有导航共用同一边界：先取消旧页输入，再提交 Route，最后重绑命中根。
     input_.cancel();
     navigator_.applyPending();
     syncInputRoot();

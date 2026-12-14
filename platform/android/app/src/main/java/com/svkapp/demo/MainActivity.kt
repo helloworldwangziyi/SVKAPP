@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.view.View
 import android.window.OnBackInvokedDispatcher
 
+// 系统引导壳只负责窗口、返回和前后台转发；首页与 Route 栈由公共 C++ createApplication 创建。
 class MainActivity : Activity() {
     private lateinit var sceneHost: SceneHostLayout
 
@@ -56,6 +57,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // 先停帧、释放 Web 和 JNI 宿主，再让 Activity 销毁系统窗口。
         if (::sceneHost.isInitialized) sceneHost.destroy()
         super.onDestroy()
     }

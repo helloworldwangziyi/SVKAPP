@@ -29,6 +29,8 @@ internal class InteractiveWebView(context: Context) : WebView(context) {
 }
 
 // 同一 Route 内保持已创建的 WebView，按每帧的 View 身份和绘制顺序更新。
+// beginFrame/sync/endFrame 在 UI 线程组成一次完整快照；离开 Route 时销毁全部实例，
+// 暂时不可见的节点只隐藏不销毁，节点从快照消失时才移除并释放。
 class WebComponentHost(
     private val container: FrameLayout,
     private val onDocumentHeight: (Long, Float) -> Unit,
@@ -111,6 +113,7 @@ class WebComponentHost(
     private var mountedOrder = emptyList<Long>()
 
     fun beginFrame(routeId: Long) {
+        // Route 身份变化意味着旧 Scene 已退出，即使 ViewId 数值相同也不能复用其 Web 实例。
         if (this.routeId != routeId) {
             destroy()
             this.routeId = routeId
@@ -118,6 +121,7 @@ class WebComponentHost(
         seen.clear()
     }
 
+    // 接收一个节点的完整帧描述。几何、来源和输入模式逐项比对，未变化的网页不重复加载。
     @SuppressLint("SetJavaScriptEnabled")
     fun sync(
         viewId: Long,
@@ -204,9 +208,11 @@ class WebComponentHost(
     }
 
     fun endFrame() {
+        // 未出现在本帧描述中的节点才销毁；seen 也包含裁剪为空的节点，因此隐藏不会误删。
         for (viewId in entries.keys.toList()) {
             if (viewId !in seen) removeWebView(entries.remove(viewId)!!.view)
         }
+        // bringToFront 按 ViewTree 顺序重排系统 Web，后面的节点位于更上层。
         val nextOrder = seen.filter { it in entries }
         if (nextOrder != mountedOrder) {
             for (viewId in nextOrder) entries.getValue(viewId).view.bringToFront()
