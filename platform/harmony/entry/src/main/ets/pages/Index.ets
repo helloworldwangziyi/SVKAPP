@@ -27,6 +27,7 @@ struct Index {
   private activePointer: number = -1;
   private webTouch: WebComponentEntry | null = null;
   private touchEpoch: number = 0;
+  private pendingWebReady: Map<number, number> = new Map();
 
   @State private webComponents: WebComponentEntry[] = [];
 
@@ -55,6 +56,7 @@ struct Index {
     this.frameSync.off('frame', this.frameCallback);
     this.frameSync.stop();
     this.webEntries.clear();
+    this.pendingWebReady.clear();
     this.webComponents = [];
     runtimeHost.destroy();
   }
@@ -88,8 +90,11 @@ struct Index {
       const key = `${state.routeId}:${state.viewId}`;
       let entry = this.webEntries.get(key);
       if (entry === undefined) {
-        if (!state.visible) continue;
+        if (!state.visible && !state.preload) continue;
         entry = new WebComponentEntry(state.routeId, state);
+        if (state.preload) {
+          this.pendingWebReady.set(state.routeId, (this.pendingWebReady.get(state.routeId) ?? 0) + 1);
+        }
       } else {
         const scrollChanged = entry.interaction.scrollY !== state.scrollY;
         entry.interaction.scrollY = state.scrollY;
@@ -116,6 +121,7 @@ struct Index {
       current.clipRight === next.clipRight && current.clipBottom === next.clipBottom &&
       current.visible === next.visible && current.fitContent === next.fitContent &&
       current.inputMode === next.inputMode && current.inputEnabled === next.inputEnabled &&
+      current.preload === next.preload &&
       current.background === next.background &&
       current.html === next.html && current.url === next.url;
   }
@@ -124,13 +130,24 @@ struct Index {
     for (let index = this.webComponents.length - 1; index >= 0; --index) {
       const entry = this.webComponents[index];
       const state = entry.state;
-      if (state.visible && x >= state.left && x < state.left + state.width &&
+      if (state.visible && !state.preload && x >= state.left && x < state.left + state.width &&
         y >= state.top && y < state.top + state.height &&
         x >= state.clipLeft && x < state.clipRight && y >= state.clipTop && y < state.clipBottom) {
         return entry;
       }
     }
     return null;
+  }
+
+  private onWebHostReady(routeId: number): void {
+    const pending = this.pendingWebReady.get(routeId) ?? 0;
+    if (pending <= 0) return;
+    if (pending === 1) {
+      this.pendingWebReady.delete(routeId);
+      runtimeHost.webViewsPrepared(routeId);
+    } else {
+      this.pendingWebReady.set(routeId, pending - 1);
+    }
   }
 
   private interceptTouch(event: TouchEvent): HitTestMode {
@@ -204,6 +221,7 @@ struct Index {
           entry: entry,
           onDocumentHeight: (routeId: number, viewId: number, height: number) =>
             runtimeHost.setWebDocumentHeight(routeId, viewId, height),
+          onReady: (routeId: number) => this.onWebHostReady(routeId),
         })
       }, (entry: WebComponentEntry) => entry.key)
 

@@ -115,11 +115,19 @@ public:
     RouteId currentRouteId() const;
     bool hasPending() const { return pending_ != Pending::None; }
     bool transitioning() const { return transition_ != nullptr; }
+    // 为 true 时入场 Route 正在等待平台预加载，进度保持 0 且页面输入继续被拦截。
+    bool transitionPreparing() const { return transition_ != nullptr && transition_->preparing; }
     // 无活跃转场时进度为 0，快照为 nullopt；返回快照按值复制其中的借用指针。
     float transitionProgress() const { return transition_ == nullptr ? 0.0F : transition_->snapshot.progress; }
     std::optional<TransitionSnapshot> transitionSnapshot() const;
+    // 不等待平台准备的转场直接开始动画；已开始或已完成的转场返回 false。
+    bool armTransition(double timeSeconds);
+    // 宿主确认入场平台组件已创建并开始加载；仅接受当前准备中的入场 Route。
+    bool notifyIncomingPrepared(RouteId routeId);
     // 可查找转场保留的离场 Route；Route 或 View 不存在时返回 nullptr。
     View* findView(RouteId routeId, ViewId viewId);
+    // 返回导航栈内 Route 的借用列表；仅在 UI 线程、两次导航提交之间有效。
+    const std::vector<std::unique_ptr<Route>>& routeStack() const { return routes_; }
 
 private:
     enum class Pending { None, Push, Pop };
@@ -127,11 +135,16 @@ private:
     struct Transition {
         TransitionSnapshot snapshot;
         double startTime = 0.0;
+        double prepareStartTime = 0.0;
+        // 入场 Route 含目标位置可见的平台组件时必须等待宿主创建完成或超时跳过。
+        bool preparing = false;
+        bool incomingPrepared = false;
         // Pop 在动画结束前继续拥有已逻辑出栈的 Route；Push 的离场 Route 仍在 routes_ 中。
         std::unique_ptr<Route> removed;
     };
 
     static constexpr double kTransitionDurationSeconds = 0.24;
+    static constexpr double kPrepareTimeoutSeconds = 0.30;
 
     SceneRuntime& runtime_;
     std::vector<std::unique_ptr<Route>> routes_;

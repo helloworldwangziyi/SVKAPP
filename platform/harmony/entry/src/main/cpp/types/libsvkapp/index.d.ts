@@ -5,6 +5,7 @@ export const touch: (app: object, action: number, pointerId: number, x: number, 
 export const webTouch: (app: object, action: number, pointerId: number, x: number, y: number, timeSeconds: number, hit: number) => number;
 export const webInputScript: string;
 export const setWebDocumentHeight: (app: object, routeId: number, viewId: number, height: number) => boolean;
+export const webViewsPrepared: (app: object, routeId: number) => boolean;
 export const handleBack: (app: object) => boolean;
 export const render: (app: object, renderer: object, overlayRenderer: object, timeSeconds: number) => boolean;
 export const onPause: (app: object) => void;

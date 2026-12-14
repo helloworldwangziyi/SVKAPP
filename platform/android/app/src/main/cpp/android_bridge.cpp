@@ -96,7 +96,7 @@ struct AndroidHost {
         }
         jclass type = env->GetObjectClass(view);
         jmethodID begin = env->GetMethodID(type, "beginWebFrame", "()V");
-        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JJFFFFFFFFLjava/lang/String;FILjava/lang/String;IZ)V");
+        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JJFFFFFFFFLjava/lang/String;FILjava/lang/String;IZZ)V");
         jmethodID end = env->GetMethodID(type, "endWebFrame", "()V");
         if (begin != nullptr && sync != nullptr && end != nullptr && !env->ExceptionCheck()) {
             env->CallVoidMethod(view, begin);
@@ -118,7 +118,8 @@ struct AndroidHost {
                                     clip.left(), clip.top(), clip.right(), clip.bottom(),
                                     html, component.nativeScrollY(), static_cast<jint>(component.background), url,
                                     static_cast<jint>(component.inputMode),
-                                    static_cast<jboolean>(component.inputEnabled));
+                                    static_cast<jboolean>(component.inputEnabled),
+                                    static_cast<jboolean>(component.preload));
                 env->DeleteLocalRef(url);
                 env->DeleteLocalRef(html);
             }
@@ -305,6 +306,17 @@ Java_com_svkapp_demo_NativeBridge_nativeSetWebDocumentHeight(
     auto* value = host(pointer);
     return value != nullptr && value->application->setWebDocumentHeight(
         static_cast<svk::RouteId>(routeId), static_cast<svk::ViewId>(viewId), height) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_svkapp_demo_NativeBridge_nativeWebViewsPrepared(
+    JNIEnv*, jclass, jlong pointer, jlong routeId) {
+    auto* value = host(pointer);
+    const bool accepted = value != nullptr && value->application->notifyPlatformPrepared(
+        static_cast<svk::RouteId>(routeId));
+    __android_log_print(ANDROID_LOG_INFO, kLogTag, "web_prepared route=%lld accepted=%d",
+                        static_cast<long long>(routeId), accepted ? 1 : 0);
+    return accepted ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

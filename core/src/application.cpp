@@ -2,8 +2,10 @@
 
 #include "svk/web_view.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 namespace svk {
 
@@ -86,6 +88,7 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
     if (scene == nullptr) return false;
 
     const auto transition = navigator_.transitionSnapshot();
+    const bool preparing = navigator_.transitionPreparing();
     if (transition != std::nullopt) {
         layoutScene(*transition->outgoing);
         layoutScene(*transition->incoming);
@@ -107,6 +110,7 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
     webComponents_.clear();
 
     if (transition != std::nullopt) {
+        std::vector<RouteId> activeRoutes;
         const float width = std::max(0.0F, viewportWidth_);
         const float progress = transition->progress;
         const bool push = transition->kind == TransitionKind::Push;
@@ -116,16 +120,24 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
         if (push) {
             appendSceneFrame(*transition->outgoing, transition->outgoingRoute, outgoingX,
                              canvas, overlayCanvas, true, !reuseMain);
-            appendSceneFrame(*transition->incoming, transition->incomingRoute, incomingX,
-                             canvas, overlayCanvas, true, !reuseMain);
+            if (preparing) {
+                // 准备阶段只保持离场画面；入场平台组件按目标布局提前创建，暂不绘制。
+                appendPreparingIncoming(*transition->incoming, transition->incomingRoute);
+            } else {
+                appendSceneFrame(*transition->incoming, transition->incomingRoute, incomingX,
+                                 canvas, overlayCanvas, true, !reuseMain);
+            }
         } else {
             appendSceneFrame(*transition->incoming, transition->incomingRoute, incomingX,
                              canvas, overlayCanvas, true, !reuseMain);
             appendSceneFrame(*transition->outgoing, transition->outgoingRoute, outgoingX,
                              canvas, overlayCanvas, true, !reuseMain);
         }
+        activeRoutes = {transition->outgoingRoute, transition->incomingRoute};
+        appendRetainedWebComponents(activeRoutes);
     } else {
         appendSceneFrame(*scene, currentRouteId(), 0.0F, canvas, overlayCanvas, false, !reuseMain);
+        appendRetainedWebComponents({currentRouteId()});
     }
 
     renderedRoute_ = currentRouteId();
@@ -205,6 +217,20 @@ void Application::flushNavigation(double timeSeconds) {
     input_.cancel();
     navigator_.applyPending(timeSeconds);
     syncInputRoot();
+    const auto transition = navigator_.transitionSnapshot();
+    if (transition == std::nullopt || !navigator_.transitionPreparing()) return;
+    // Pop 的入场页已在栈内保留平台资源；只有 Push 到新 Route 才需要等待创建预加载组件。
+    if (transition->kind == TransitionKind::Pop) {
+        navigator_.armTransition(timeSeconds);
+        return;
+    }
+    layoutScene(*transition->incoming);
+    std::vector<WebComponentDescriptor> incomingComponents;
+    transition->incoming->root().collectWebComponents(incomingComponents, transition->incoming->root().frame());
+    const bool needsPreparation = std::any_of(
+        incomingComponents.begin(), incomingComponents.end(),
+        [](const WebComponentDescriptor& component) { return component.visible(); });
+    if (!needsPreparation) navigator_.armTransition(timeSeconds);
 }
 
 void Application::layoutScene(Scene& scene) {
@@ -246,6 +272,45 @@ void Application::appendSceneFrame(Scene& scene, RouteId routeId, float translat
         if (transitioning) component.inputEnabled = false;
     }
     root.clearDirty();
+}
+
+void Application::appendPreparingIncoming(Scene& scene, RouteId routeId) {
+    View& root = scene.root();
+    const size_t first = webComponents_.size();
+    root.collectWebComponents(webComponents_, root.frame());
+    const Rect viewport{0.0F, 0.0F, viewportWidth_, viewportHeight_};
+    for (size_t index = first; index < webComponents_.size(); ++index) {
+        auto& component = webComponents_[index];
+        component.routeId = routeId;
+        const Rect clip = component.clipBounds;
+        const float left = std::max(clip.left(), viewport.left());
+        const float top = std::max(clip.top(), viewport.top());
+        const float right = std::min(clip.right(), viewport.right());
+        const float bottom = std::min(clip.bottom(), viewport.bottom());
+        component.clipBounds = Rect{left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
+        component.inputEnabled = false;
+        component.preload = component.visible();
+    }
+}
+
+void Application::appendRetainedWebComponents(const std::vector<RouteId>& activeRoutes) {
+    for (const auto& route : navigator_.routeStack()) {
+        if (std::find(activeRoutes.begin(), activeRoutes.end(), route->id) != activeRoutes.end()) continue;
+        const size_t first = webComponents_.size();
+        route->scene->root().collectWebComponents(webComponents_, Rect{});
+        for (size_t index = first; index < webComponents_.size(); ++index) {
+            auto& component = webComponents_[index];
+            component.routeId = route->id;
+            component.inputEnabled = false;
+            component.preload = false;
+        }
+    }
+}
+
+bool Application::notifyPlatformPrepared(RouteId routeId) {
+    if (!navigator_.notifyIncomingPrepared(routeId)) return false;
+    requestFrame();
+    return true;
 }
 
 void Application::syncInputRoot() {

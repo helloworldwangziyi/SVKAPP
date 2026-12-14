@@ -47,6 +47,10 @@ export class RuntimeHost {
     if (this.app !== null) svkNative.setWebDocumentHeight(this.app, routeId, viewId, height);
   }
 
+  webViewsPrepared(routeId: number): boolean {
+    return this.app !== null && svkNative.webViewsPrepared(this.app, routeId);
+  }
+
   render(renderer: object, overlayRenderer: object, timeSeconds: number): boolean {
     return this.app !== null && svkNative.render(this.app, renderer, overlayRenderer, timeSeconds);
   }

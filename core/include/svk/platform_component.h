@@ -31,6 +31,9 @@ struct WebComponentDescriptor {
     WebInputMode inputMode = WebInputMode::Native;
     // 转场门控只禁止新输入，不改变 inputMode，避免平台按临时状态重配网页手势。
     bool inputEnabled = true;
+    // 转场准备阶段使用：节点尚未显示，但平台应提前创建并按来源启动加载。
+    // 平台在 preload 为 true 时不得显示该节点；转入动画后由下一帧快照清除。
+    bool preload = false;
 
     bool visible() const { return !clipBounds.empty(); }
     // 已知完整高度的本地文档移动整个 WebView；URL 文档保持视口位置并滚动系统内部内容。

@@ -82,7 +82,7 @@ Android 构建基线已经确定：AGP 8.5.2、Kotlin 2.0.0、Gradle 8.9、JDK 1
 
 C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条目，不创建多个物理 Surface。进入 C 页时 Header 已收起，Tab 与正文从屏幕下方开始，首段上滑先把正文拉到 Tab 下方，再进入共享 Header 和页内滚动逻辑。行情页保持自绘，资讯页加载线上沪锡 2701 持仓排行，自选页使用本地 HTML。当前验证页内多 View 布局、共享状态、分页、纵向滚动、惯性、菜单以及多个系统 Web 组件的承载，不是系统多 Surface 合成能力。C 页菜单第一项继续 push 到 D 页；D 页在顶栏下并列放置两个独立 Web 节点，左侧加载同一线上排行，右侧使用本地 HTML，返回时销毁 D 的组件并恢复 C 的菜单现场。
 
-- Scene 可通过 `svk::WebView` 创建一个或多个 Web 节点。平台宿主按 RouteId + ViewId 同步整帧快照，按 ViewTree 顺序合成。节点被裁剪时保留已创建的实例，节点从帧快照消失时释放；转场期间可同时保留离场与入场 Route 的实例，高度回调携带 RouteId 防止串页。
+- Scene 可通过 `svk::WebView` 创建一个或多个 Web 节点。平台宿主按 RouteId + ViewId 同步整帧快照，按 ViewTree 顺序合成。被裁剪的节点保留已创建的实例；仍留在导航栈中的 Route 继续以不可见描述出现，只隐藏并保留已创建实例；Route 出栈后节点才从帧快照消失并释放。转场期间可同时保留离场与入场 Route 的实例，高度回调携带 RouteId 防止串页。
 - 帧描述的 `WebInputMode` 指定按下入口。C 页资讯使用 `Coordinated`，本地自选与菜单覆盖区域由 `Scene` 接管，D 页使用 `Native` 保留独立网页交互。平台按可见裁剪范围和绘制顺序命中，按下后固定目标。
 - 双端从固定全屏宿主提交物理像素坐标和原始采样时间。Android 在 `dispatchTouchEvent` 分发前观察，外层接管时给 WebView 一次 `ACTION_CANCEL`。鸿蒙在联动区域使用 `HitTestMode.Transparent`，由全屏层采样，Web 的移动和裁剪不参与触点换算。采样时间在按下时与帧时钟对齐。
 - `InputDispatcher` 在按下时中止旧惯性，`DragGesture` 首次达到 8 个逻辑像素时锁定主轴。点击留在网页。横向命中结果尚未返回时保持原方向，图表和横向滚动容器独占横滑，普通区域横滑分页。纵拖直接进入 `LinkedView`，上滑先收 Header 再滚正文，下滑按相反顺序消费同一段位移。仅页内偏移变化时直接更新 Web 滚动和绘制，跨边界保留余量。单次横拖最多切到相邻页，Tab 可直接跳页。
@@ -92,7 +92,8 @@ C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条
 - Android 用 `Choreographer` 的帧时间推进惯性。可见且尺寸不超过宿主的联动 URL WebView 启用 `offscreenPreRaster`，离开视口时关闭。仅 Web 偏移变动的帧复用主 Canvas，JNI 只同步可见 Web 的位置和内部滚动值，同帧更新 Overlay。Header、分页、菜单、视口或文档变化时恢复完整提交。
 - 菜单和滚动条绘制在独立的透明 Overlay 上。鸿蒙帧调度使用 `displaySync`，动画期间保持回调，静止时停止，请求范围为 30–120 Hz、期望 120 Hz。
 - Route push/pop 使用 core 持有的 240ms 单时钟全宽滑动。逻辑目标在输入或帧边界立即确定，双 Scene 画面在终点完成生命周期；Canvas、Overlay 和 Web 几何共用 easeOutCubic 进度。转场通过独立的 `inputEnabled=false` 拦截页面输入，不改写 Web 的交互模式和已注入脚本；返回、前后台和异常时间戳通过同一完成路径落定。
-- 本地 HTML 继续关闭 JavaScript；指定远程排行 URL 启用 JavaScript，双端声明 `INTERNET` 权限。鸿蒙 `loadData` 的 base/history 使用空占位，避免 HTML 中的 `#` 颜色值被当作 URL 片段。
+- Push 到目标位置含可见 Web 节点的新 Route 时，转场先处于准备阶段：进度保持 0、输入继续被拦截，快照为入场 Route 输出目标布局的 `preload` 描述而不绘制它。宿主创建隐藏实例并开始加载后调用 `webViewsPrepared(routeId)`；core 只有收到匹配入场 Route 的确认才在下一帧启动动画。准备阶段最多等待 300ms 后自动开始，避免宿主异常时导航永久停住。Pop 直接开始动画，复用栈内保留的 Route Web 实例。
+- 本地 HTML 继续关闭 JavaScript；指定远程排行 URL 启用 JavaScript 和 DOM Storage（页面用 `localStorage` 缓存接口数据，Android WebView 与 ArkWeb 默认均不开启），双端声明 `INTERNET` 权限。鸿蒙 `loadData` 的 base/history 使用空占位，避免 HTML 中的 `#` 颜色值被当作 URL 片段。
 - 其他平台组件、多物理 Surface 仍是后续独立探针范围。
 
 ## 3. 建议在首个 Scene 前完成的最小探针

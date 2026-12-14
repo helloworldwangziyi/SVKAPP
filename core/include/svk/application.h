@@ -49,6 +49,8 @@ public:
     size_t routeCount() const { return navigator_.size(); }
     RouteId currentRouteId() const { return navigator_.currentRouteId(); }
     bool transitioning() const { return navigator_.transitioning(); }
+    // 为 true 时新入场 Route 正在等待平台创建/预加载组件，动画进度保持 0 且输入仍被拦截。
+    bool transitionPreparing() const { return navigator_.transitionPreparing(); }
     float transitionProgress() const { return navigator_.transitionProgress(); }
     float density() const { return config_.density; }
     const Rect& safeFrame() const { return safeFrame_; }
@@ -63,6 +65,8 @@ public:
     // 最近一帧的 Web 节点快照，包含暂时被裁剪的节点，按 ViewTree 绘制顺序排列。
     // 返回借用引用，下一次 render() 重建快照后不得继续保存其中的引用。
     const std::vector<WebComponentDescriptor>& webComponents() const { return webComponents_; }
+    // 平台已为入场 Route 创建完成预加载组件；仅转场准备阶段接受，并请求下一帧。
+    bool notifyPlatformPrepared(RouteId routeId);
 
 private:
     void flushNavigation(double timeSeconds);
@@ -70,6 +74,8 @@ private:
     void layoutScene(Scene& scene);
     void appendSceneFrame(Scene& scene, RouteId routeId, float translationX,
                           Canvas& canvas, Canvas* overlayCanvas, bool transitioning, bool drawMain);
+    void appendPreparingIncoming(Scene& scene, RouteId routeId);
+    void appendRetainedWebComponents(const std::vector<RouteId>& activeRoutes);
 
     AppConfig config_;
     Navigator navigator_;

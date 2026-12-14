@@ -30,6 +30,7 @@ export interface WebComponentState {
   fitContent: boolean;
   inputMode: WebInputMode;
   inputEnabled: boolean;
+  preload: boolean;
   scrollY: number;
   background: number;
   html: string;
@@ -72,6 +73,7 @@ class WebBridge {
 export struct WebComponentHost {
   @ObjectLink @Watch('updateWebContent') entry: WebComponentEntry;
   onDocumentHeight: (routeId: number, viewId: number, height: number) => void = () => {};
+  onReady: (routeId: number) => void = () => {};
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridge: WebBridge = new WebBridge();
   private attached: boolean = false;
@@ -179,7 +181,10 @@ export struct WebComponentHost {
           y: px2vp(this.entry.state.top - this.entry.state.clipTop),
         })
         .backgroundColor(this.entry.state.background)
+        .opacity(this.entry.state.preload ? 0 : 1)
         .javaScriptAccess(this.entry.state.url.length > 0)
+        // 远程排行页依赖 localStorage 缓存接口数据，ArkWeb 默认不开启 DOM Storage。
+        .domStorageAccess(this.entry.state.url.length > 0)
         .javaScriptProxy({
           object: this.bridge,
           name: 'svkWeb',
@@ -192,7 +197,11 @@ export struct WebComponentHost {
         .overScrollMode(OverScrollMode.NEVER)
         .onControllerAttached(() => {
           this.attached = true;
-          setTimeout(() => this.updateWebContent(), 0);
+          setTimeout(() => {
+            if (!this.active) return;
+            this.updateWebContent();
+            this.onReady(this.entry.state.routeId);
+          }, 0);
         })
         .onPageEnd((event) => {
           if (event?.url === 'about:blank' && this.entry.state.url.length > 0) return;

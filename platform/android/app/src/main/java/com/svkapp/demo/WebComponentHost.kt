@@ -9,6 +9,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.util.Log
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -35,6 +36,7 @@ internal class InteractiveWebView(context: Context) : WebView(context) {
 class WebComponentHost(
     private val container: FrameLayout,
     private val onDocumentHeight: (Long, Long, Float) -> Unit,
+    private val onPreloadReady: (Long) -> Unit,
 ) {
     private data class WebKey(val routeId: Long, val viewId: Long)
 
@@ -112,6 +114,7 @@ class WebComponentHost(
 
     private val entries = mutableMapOf<WebKey, Entry>()
     private val seen = mutableListOf<WebKey>()
+    private val preparedRoutes = linkedSetOf<Long>()
     private var mountedOrder = emptyList<WebKey>()
 
     fun beginFrame() {
@@ -119,6 +122,7 @@ class WebComponentHost(
     }
 
     // 接收一个节点的完整帧描述。几何、来源和输入模式逐项比对，未变化的网页不重复加载。
+    // preload 节点必须在目标布局位置提前创建并开始加载，但本帧保持透明且不接收输入。
     @SuppressLint("SetJavaScriptEnabled")
     fun sync(
         routeId: Long,
@@ -137,18 +141,29 @@ class WebComponentHost(
         url: String,
         inputMode: Int,
         inputEnabled: Boolean,
+        preload: Boolean,
     ) {
         val key = WebKey(routeId, viewId)
         seen.add(key)
         entries[key]?.view?.inputEnabled = inputEnabled
-        if (clipRight <= clipLeft || clipBottom <= clipTop) {
-            entries[key]?.let { entry ->
-                entry.setPreRasterEnabled(false)
-                entry.view.visibility = View.INVISIBLE
-            }
+        val clipVisible = clipRight > clipLeft && clipBottom > clipTop
+        val existing = entries[key]
+        val entry = if (existing != null) {
+            existing
+        } else {
+            // 保留 Route 的隐藏节点只有已存在实例才继续保留；预加载节点必须拥有目标几何。
+            if (!clipVisible) return
+            val created = createWebView(key)
+            if (preload) preparedRoutes.add(routeId)
+            entries[key] = created
+            created
+        }
+        entry.view.inputEnabled = inputEnabled
+        if (!clipVisible) {
+            entry.setPreRasterEnabled(false)
+            entry.view.visibility = View.INVISIBLE
             return
         }
-        val entry = entries.getOrPut(key) { createWebView(key) }
         val view = entry.view
         view.inputMode = WebInputMode.entries[inputMode]
         view.inputEnabled = inputEnabled
@@ -175,11 +190,23 @@ class WebComponentHost(
             view.setBackgroundColor(background)
         }
         val remote = url.isNotEmpty()
-        // 只预绘当前可见、尺寸受限的联动视口，Header 收起时底部新露出的区域可直接合成。
-        entry.setPreRasterEnabled(remote && view.inputMode == WebInputMode.Coordinated &&
-            pixelWidth <= container.width && pixelHeight <= container.height)
+        val wasHidden = view.visibility != View.VISIBLE
+        if (preload) {
+            // 目标位置已排版，但动画开始前不能出现在离场页面之上；透明视图仍可加载和首绘。
+            view.visibility = View.VISIBLE
+            view.alpha = 0.0F
+            entry.setPreRasterEnabled(false)
+        } else {
+            view.visibility = View.VISIBLE
+            view.alpha = 1.0F
+            // 只预绘当前可见、尺寸受限的联动视口，Header 收起时底部新露出的区域可直接合成。
+            entry.setPreRasterEnabled(remote && view.inputMode == WebInputMode.Coordinated &&
+                pixelWidth <= container.width && pixelHeight <= container.height)
+        }
         if (remote && entry.url != url) {
             view.settings.javaScriptEnabled = true
+            // 排行页的请求缓存和持仓数据依赖 localStorage；WebView 默认关闭 DOM Storage。
+            view.settings.domStorageEnabled = true
             entry.url = url
             entry.html = null
             entry.reportedHeight = -1.0F
@@ -192,9 +219,7 @@ class WebComponentHost(
             view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         }
         entry.applyScroll(scrollY.roundToInt())
-        val wasHidden = view.visibility != View.VISIBLE
-        view.visibility = View.VISIBLE
-        if (wasHidden && remote) requestContentHeight(key, entry)
+        if (!preload && wasHidden && remote) requestContentHeight(key, entry)
     }
 
     // 与上一帧共享实例和裁剪视口。固定视口只滚内部，整页平移时同步更新命中和局部裁剪。
@@ -212,13 +237,21 @@ class WebComponentHost(
     fun endFrame() {
         // 未出现在本帧描述中的节点才销毁；seen 也包含裁剪为空的节点，因此隐藏不会误删。
         for (key in entries.keys.toList()) {
-            if (key !in seen) removeWebView(entries.remove(key)!!.view)
+            if (key !in seen) {
+                Log.d("SVKAppWeb", "remove route=${key.routeId} view=${key.viewId}")
+                removeWebView(entries.remove(key)!!.view)
+            }
         }
         // bringToFront 按 ViewTree 顺序重排系统 Web，后面的节点位于更上层。
         val nextOrder = seen.filter { it in entries }
         if (nextOrder != mountedOrder) {
             for (key in nextOrder) entries.getValue(key).view.bringToFront()
             mountedOrder = nextOrder
+        }
+        if (preparedRoutes.isNotEmpty()) {
+            val ready = preparedRoutes.toList()
+            preparedRoutes.clear()
+            for (route in ready) onPreloadReady(route)
         }
     }
 
@@ -247,6 +280,7 @@ class WebComponentHost(
     }
 
     private fun createWebView(key: WebKey): Entry {
+        Log.d("SVKAppWeb", "create route=${key.routeId} view=${key.viewId}")
         val view = InteractiveWebView(container.context)
         view.settings.javaScriptEnabled = false
         view.settings.allowFileAccess = false

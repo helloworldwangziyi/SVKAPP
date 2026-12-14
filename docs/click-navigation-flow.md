@@ -194,6 +194,17 @@ Pop 使用相反位移。两页全宽首尾相接，避免系统 Web 与另一�
 
 到达终点后，`finishTransition()` 统一完成生命周期。非有限时间戳会立即落定转场，避免动画永久停留。
 
+### 入场平台组件准备
+
+Push 的目标 Route 在目标位置含可见平台组件时，转场先进入准备阶段，进度保持 0，离场页面保持原画面：
+
+1. `flushNavigation()` 布局入场 Route，并检查其目标位置的平台组件描述。
+2. `Application::render()` 为入场 Route 提交目标布局的 Web 描述，设置 `preload=true`，此时不绘制入场 Canvas/Overlay。
+3. 平台宿主创建透明节点、按来源开始加载，全部就绪后调用 `notifyPlatformPrepared(routeId)`。
+4. 下一帧 `advanceTransition()` 才设置动画起点；最多等待 300ms 后自动开始，防止宿主未确认时导航卡死。
+
+Pop 不等待准备，直接复用仍留在栈内的 Route Web 实例。Route 仍存在但已不在当前转场/当前页时，其 Web 节点以不可见描述保留在快照中，宿主不销毁已有实例。
+
 ## 9. render 如何生成双 Scene 帧
 
 `Application::render()` 的主要顺序：
@@ -239,6 +250,8 @@ Overlay 使用相同平移。每个 Web 描述也会：
 4. 在转场期间设置 `inputEnabled=false`，由 core 输入门控统一拦截，同时保持 `inputMode` 不变。
 
 平台使用 `RouteId + ViewId` 作为系统 Web 实例键。这样新旧 Route 即使包含相同 ViewId，也不会复用错实例。文档高度回调同时携带 RouteId；Pop 完成的 Route 已不存在，后续回调会被 core 拒绝。
+
+`preload=true` 的描述只出现在准备阶段。宿主在 preload 期间必须隐藏节点，`preload` 在动画开始的快照中清除；保留 Route 的隐藏描述不设置 preload，只用于让宿主保留已有实例。
 
 ## 11. 输入、中断与连续导航
 
@@ -312,6 +325,7 @@ Host 测试不设置平台 `requestFrame` 回调，手动调用 `render()` 提�
 - 进入中返回、前后台和非有限时间均能落定。
 - Pop 完成前旧 Route 可查找，完成后才 `onStop` 和销毁。
 - 双 Web Route 在转场中同时存在，身份与高度回调互不串页。
+- 新 Route 的目标可见 Web 节点先以 `preload` 描述出现；宿主确认前动画不推进，超时后兜底；被覆盖 Route 的 Web 描述在离场后以不可见形式继续存在。
 
 见 `tests/test_application.cpp` 的转场与 Web Route identity 用例。
 

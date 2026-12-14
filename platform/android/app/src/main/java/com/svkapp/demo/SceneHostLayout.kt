@@ -12,9 +12,15 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
     private val sceneView = NativeSceneView(context)
     private val webLayer = FrameLayout(context)
     private val overlayView = CanvasOverlayView(context)
-    private val webComponents = WebComponentHost(webLayer) { routeId, viewId, height ->
-        if (nativePointer != 0L) NativeBridge.nativeSetWebDocumentHeight(nativePointer, routeId, viewId, height)
-    }
+    private val webComponents = WebComponentHost(
+        webLayer,
+        { routeId, viewId, height ->
+            if (nativePointer != 0L) NativeBridge.nativeSetWebDocumentHeight(nativePointer, routeId, viewId, height)
+        },
+        { routeId ->
+            if (nativePointer != 0L) NativeBridge.nativeWebViewsPrepared(nativePointer, routeId)
+        },
+    )
     private val choreographer = Choreographer.getInstance()
     private var nativePointer = 0L
     private var running = false
@@ -123,9 +129,10 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
         url: String,
         inputMode: Int,
         inputEnabled: Boolean,
+        preload: Boolean,
     ) = webComponents.sync(
         routeId, viewId, left, top, width, height, clipLeft, clipTop, clipRight, clipBottom,
-        html, scrollY, background, url, inputMode, inputEnabled,
+        html, scrollY, background, url, inputMode, inputEnabled, preload,
     )
 
     fun endWebFrame() = webComponents.endFrame()

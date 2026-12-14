@@ -106,6 +106,7 @@ struct NapiHost {
             napi_set_named_property(env, state, "background", numberValue(env, component.background));
             napi_set_named_property(env, state, "inputMode", numberValue(env, static_cast<int>(component.inputMode)));
             napi_set_named_property(env, state, "inputEnabled", boolValue(env, component.inputEnabled));
+            napi_set_named_property(env, state, "preload", boolValue(env, component.preload));
             napi_value html = nullptr;
             napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
             napi_set_named_property(env, state, "html", html);
@@ -312,6 +313,17 @@ napi_value HandleBack(napi_env env, napi_callback_info info) {
     return boolValue(env, handled);
 }
 
+napi_value WebViewsPrepared(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (argc != 2) return boolValue(env, false);
+    auto* host = getHost(env, args[0]);
+    if (host == nullptr || host->destroyed) return boolValue(env, false);
+    return boolValue(env, host->application->notifyPlatformPrepared(
+        static_cast<svk::RouteId>(number(env, args[1]))));
+}
+
 napi_value Render(napi_env env, napi_callback_info info) {
     size_t argc = 4;
     napi_value args[4] = {};
@@ -359,6 +371,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"touch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"webTouch", nullptr, Touch, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setWebDocumentHeight", nullptr, SetWebDocumentHeight, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"webViewsPrepared", nullptr, WebViewsPrepared, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"handleBack", nullptr, HandleBack, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"render", nullptr, Render, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"onPause", nullptr, OnPause, nullptr, nullptr, nullptr, napi_default, nullptr},

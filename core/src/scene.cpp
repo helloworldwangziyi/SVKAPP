@@ -67,6 +67,8 @@ bool Navigator::applyPending(double timeSeconds) {
         if (outgoing != nullptr) {
             transition_ = std::make_unique<Transition>();
             transition_->startTime = timeSeconds;
+            transition_->prepareStartTime = timeSeconds;
+            transition_->preparing = true;
             transition_->snapshot = TransitionSnapshot{
                 TransitionKind::Push, outgoing->scene.get(), routes_.back()->scene.get(),
                 outgoing->id, routes_.back()->id, nextTransitionGeneration_++, 0.0F};
@@ -82,6 +84,8 @@ bool Navigator::applyPending(double timeSeconds) {
     routes_.pop_back();
     transition_ = std::make_unique<Transition>();
     transition_->startTime = timeSeconds;
+    transition_->prepareStartTime = timeSeconds;
+    transition_->preparing = true;
     transition_->snapshot = TransitionSnapshot{
         TransitionKind::Pop, removed->scene.get(), routes_.back()->scene.get(),
         removed->id, routes_.back()->id, nextTransitionGeneration_++, 0.0F};
@@ -95,10 +99,38 @@ void Navigator::advanceTransition(double timeSeconds) {
         finishTransition();
         return;
     }
+    if (transition_->preparing) {
+        if (!transition_->incomingPrepared &&
+            timeSeconds - transition_->prepareStartTime < kPrepareTimeoutSeconds) {
+            return;
+        }
+        // 准备阶段不消耗动画时长；从确认后的下一帧开始完整播放。
+        transition_->preparing = false;
+        transition_->incomingPrepared = false;
+        transition_->startTime = timeSeconds;
+        return;
+    }
     const double elapsed = std::max(0.0, timeSeconds - transition_->startTime);
     const float t = std::clamp(static_cast<float>(elapsed / kTransitionDurationSeconds), 0.0F, 1.0F);
     transition_->snapshot.progress = 1.0F - std::pow(1.0F - t, 3.0F);
     if (t >= 1.0F) finishTransition();
+}
+
+bool Navigator::armTransition(double timeSeconds) {
+    if (transition_ == nullptr || !transition_->preparing) return false;
+    transition_->preparing = false;
+    transition_->incomingPrepared = false;
+    transition_->startTime = timeSeconds;
+    return true;
+}
+
+bool Navigator::notifyIncomingPrepared(RouteId routeId) {
+    if (transition_ == nullptr || !transition_->preparing ||
+        transition_->snapshot.incomingRoute != routeId) {
+        return false;
+    }
+    transition_->incomingPrepared = true;
+    return true;
 }
 
 void Navigator::finishTransition() {

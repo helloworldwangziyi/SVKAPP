@@ -19,6 +19,7 @@ object NativeBridge {
     ): Int
     @JvmStatic external fun nativeWebInputScript(): String
     @JvmStatic external fun nativeSetWebDocumentHeight(pointer: Long, routeId: Long, viewId: Long, height: Float): Boolean
+    @JvmStatic external fun nativeWebViewsPrepared(pointer: Long, routeId: Long): Boolean
     // false 表示 core 未消费返回，由 Activity 执行系统默认行为。
     @JvmStatic external fun nativeHandleBack(pointer: Long): Boolean
 
