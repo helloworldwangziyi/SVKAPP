@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,10 +32,10 @@ public:
 
     // 返回 Scene 持有的根节点，引用在 Scene 析构后失效。
     virtual View& root() = 0;
-    // 首次入栈时调用 onStart；成为可交互页时调用 onResume。
+    // 首次入栈时调用 onStart；初始进入或入场转场完成、恢复可交互时调用 onResume。
     virtual void onStart() {}
     virtual void onResume() {}
-    // 被新页覆盖、pop 或应用暂停时调用 onPause；pop 销毁前还会调用 onStop。
+    // 新页入场或 pop 转场开始、应用暂停时调用 onPause；pop 转场结束销毁前调用 onStop。
     virtual void onPause() {}
     virtual void onStop() {}
     // 仅当前页在布局和绘制前推进动画；可以标 dirty 或提交导航，但不能直接绘制平台资源。
@@ -78,8 +79,22 @@ struct Route {
     std::unique_ptr<Scene> scene;
 };
 
+enum class TransitionKind { Push, Pop };
+
+// 快照中的 Scene 指针仅在当前 UI 调用内借用；推进、完成或开始下一次导航后失效。
+struct TransitionSnapshot {
+    TransitionKind kind = TransitionKind::Push;
+    Scene* outgoing = nullptr;
+    Scene* incoming = nullptr;
+    RouteId outgoingRoute = 0;
+    RouteId incomingRoute = 0;
+    uint64_t generation = 0;
+    // 已应用 easeOutCubic 的 [0,1] 视觉进度；所有页面与系统组件共用该值。
+    float progress = 0.0F;
+};
+
 // Navigator 持有逻辑 Route 栈；平台宿主只读取当前 Scene，不拥有另一份导航结果。
-// 所有接口只在 UI 线程调用，栈顶是唯一接收输入、执行帧回调的 Scene。
+// 所有接口只在 UI 线程调用。转场中由 Application 统一拦截输入，目标栈顶是唯一执行帧回调的 Scene。
 class Navigator {
 public:
     explicit Navigator(SceneRuntime& runtime) : runtime_(runtime) {}
@@ -89,21 +104,41 @@ public:
     // 空 scene 被忽略。待提交意图只有一个槽位，新意图覆盖旧意图，避免连续点击无界积压。
     void requestPush(std::unique_ptr<Scene> scene);
     void requestPop();
-    // 在输入或帧边界提交当前意图；返回是否实际改变了 Route 栈。
-    bool applyPending();
+    // 在输入或帧边界以宿主时钟开始转场并确定逻辑 Route；返回逻辑栈是否变化。
+    bool applyPending(double timeSeconds);
+    // 转场使用同一个宿主时钟。到达终点、前后台或中断时都通过同一路径完成生命周期。
+    void advanceTransition(double timeSeconds);
+    void finishTransition();
 
     Scene* current() const;
     size_t size() const { return routes_.size(); }
     RouteId currentRouteId() const;
     bool hasPending() const { return pending_ != Pending::None; }
+    bool transitioning() const { return transition_ != nullptr; }
+    // 无活跃转场时进度为 0，快照为 nullopt；返回快照按值复制其中的借用指针。
+    float transitionProgress() const { return transition_ == nullptr ? 0.0F : transition_->snapshot.progress; }
+    std::optional<TransitionSnapshot> transitionSnapshot() const;
+    // 可查找转场保留的离场 Route；Route 或 View 不存在时返回 nullptr。
+    View* findView(RouteId routeId, ViewId viewId);
 
 private:
     enum class Pending { None, Push, Pop };
+
+    struct Transition {
+        TransitionSnapshot snapshot;
+        double startTime = 0.0;
+        // Pop 在动画结束前继续拥有已逻辑出栈的 Route；Push 的离场 Route 仍在 routes_ 中。
+        std::unique_ptr<Route> removed;
+    };
+
+    static constexpr double kTransitionDurationSeconds = 0.24;
 
     SceneRuntime& runtime_;
     std::vector<std::unique_ptr<Route>> routes_;
     std::unique_ptr<Scene> pendingScene_;
     Pending pending_ = Pending::None;
+    std::unique_ptr<Transition> transition_;
+    uint64_t nextTransitionGeneration_ = 1;
     RouteId nextRouteId_ = 1;
 };
 

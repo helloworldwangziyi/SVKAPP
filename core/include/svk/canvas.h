@@ -57,7 +57,14 @@ struct PushClip {
 
 struct PopClip {};
 
-using DrawCommand = std::variant<DrawRect, DrawText, DrawLine, PushClip, PopClip>;
+struct PushTranslation {
+    float x = 0.0F;
+    float y = 0.0F;
+};
+
+struct PopTranslation {};
+
+using DrawCommand = std::variant<DrawRect, DrawText, DrawLine, PushClip, PopClip, PushTranslation, PopTranslation>;
 
 // Canvas 只记录一帧的平台无关命令；调用方在提交后读取，不在绘制阶段执行平台副作用。
 // 它既不在记录时访问系统 Canvas，也不拥有渲染目标；同一实例可跨帧保留并复用上一批命令。
@@ -73,6 +80,9 @@ public:
     // 裁剪按栈工作，调用方必须在同一绘制路径中成对 push/pop。
     void pushClip(const Rect& bounds);
     void popClip();
+    // 平移只影响后续绘制命令，按栈与 popTranslation 成对使用，不改写 View 布局或命中几何。
+    void pushTranslation(float x, float y);
+    void popTranslation();
 
     // 借用当前命令序列；clear() 或追加命令后需重新读取，旧元素引用和迭代器可能失效。
     const std::vector<DrawCommand>& commands() const { return commands_; }

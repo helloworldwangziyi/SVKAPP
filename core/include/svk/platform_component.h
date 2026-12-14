@@ -14,6 +14,8 @@ enum class WebInputMode { Native = 0, Coordinated = 1, Scene = 2 };
 // 一帧内有效的 Web 组件快照；字符串和几何由描述自有，平台在 UI 线程读取。
 // bounds、clipBounds 均使用固定宿主坐标；平台据此更新系统组件，而不是另算一套布局。
 struct WebComponentDescriptor {
+    // Route 与 View 共同标识实例；转场中不同 Route 可以使用相同 ViewId。
+    uint64_t routeId = 0;
     uint64_t viewId = 0;
     // 未应用整页平移前的逻辑视口。
     Rect bounds;
@@ -27,6 +29,8 @@ struct WebComponentDescriptor {
     // 非空时由平台加载远程 URL，html 为空；两种来源互斥。
     std::string url;
     WebInputMode inputMode = WebInputMode::Native;
+    // 转场门控只禁止新输入，不改变 inputMode，避免平台按临时状态重配网页手势。
+    bool inputEnabled = true;
 
     bool visible() const { return !clipBounds.empty(); }
     // 已知完整高度的本地文档移动整个 WebView；URL 文档保持视口位置并滚动系统内部内容。

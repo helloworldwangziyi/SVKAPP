@@ -25,12 +25,12 @@ public:
     void setInitialScene(std::unique_ptr<Scene> scene);
     // width/height 是宿主完整尺寸，safeInsets 只在这里转换一次；相同输入不会重复请求帧。
     void setViewport(float width, float height, Insets safeInsets);
-    // 按原始时间顺序提交固定宿主坐标的事件。暂停或无 Scene 时返回 false。
+    // 按原始时间顺序提交固定宿主坐标的事件。暂停或无 Scene 时返回 false；转场中拦截页面输入并返回 true。
     bool dispatchPointer(const PointerEvent& event);
-    // 先给当前 Scene 处理，再 pop；栈底未消费时返回 false，由平台执行默认返回行为。
+    // 活跃转场先落定，再给目标 Scene 处理并尝试 pop；栈底未消费时返回 false，由平台执行默认返回行为。
     bool handleBack();
-    // UI 线程每帧调用，依次推进动画、提交导航、布局、生成主画面/Overlay 和 Web 快照。
-    // timeSeconds 与输入共用宿主时钟；返回 true 表示动画或惯性仍需下一帧。
+    // UI 线程每帧调用，依次提交导航、推进转场和页内动画、布局、生成双 Scene 主画面/Overlay 和 Web 快照。
+    // timeSeconds 与输入共用宿主时钟；返回 true 表示转场、动画或惯性仍需下一帧。
     // Canvas 由调用方持有，内容保留到下一次完整重绘。overlayCanvas 每帧清空重建。
     // webScrollOnly 输出 true 时可复用主 Canvas，只同步 Web 偏移和最新 Overlay；
     // 首次绘制、换页、布局或其他 dirty 会输出 false，调用方必须重新执行主 Canvas。
@@ -48,20 +48,28 @@ public:
     Scene* activeScene() const { return navigator_.current(); }
     size_t routeCount() const { return navigator_.size(); }
     RouteId currentRouteId() const { return navigator_.currentRouteId(); }
+    bool transitioning() const { return navigator_.transitioning(); }
+    float transitionProgress() const { return navigator_.transitionProgress(); }
     float density() const { return config_.density; }
     const Rect& safeFrame() const { return safeFrame_; }
     View* findView(ViewId id) const;
+    View* findView(RouteId routeId, ViewId id);
     // UI 线程按原始时间顺序提交联动 Web 的单指事件。未激活时交由 Web 处理。
     GestureOwner dispatchWebPointer(const PointerEvent& event, WebHit hit);
-    // 平台回报当前 Route 内 Web 的真实物理像素高度；节点不存在或高度非有限值时返回 false。
+    // 平台回报指定 Route 内 Web 的真实物理像素高度；节点不存在或高度非有限值时返回 false。
+    // 两参数版本使用当前 Route；转场期间平台必须传入描述中的 RouteId，拒绝迟到回调写错页面。
     bool setWebDocumentHeight(ViewId id, float height);
+    bool setWebDocumentHeight(RouteId routeId, ViewId id, float height);
     // 最近一帧的 Web 节点快照，包含暂时被裁剪的节点，按 ViewTree 绘制顺序排列。
     // 返回借用引用，下一次 render() 重建快照后不得继续保存其中的引用。
     const std::vector<WebComponentDescriptor>& webComponents() const { return webComponents_; }
 
 private:
-    void flushNavigation();
+    void flushNavigation(double timeSeconds);
     void syncInputRoot();
+    void layoutScene(Scene& scene);
+    void appendSceneFrame(Scene& scene, RouteId routeId, float translationX,
+                          Canvas& canvas, Canvas* overlayCanvas, bool transitioning, bool drawMain);
 
     AppConfig config_;
     Navigator navigator_;
@@ -72,6 +80,8 @@ private:
     Rect safeFrame_;
     std::vector<WebComponentDescriptor> webComponents_;
     RouteId renderedRoute_ = 0;
+    double clockSeconds_ = 0.0;
+    bool renderedTransition_ = false;
     bool viewportDirty_ = true;
     bool paused_ = false;
 };

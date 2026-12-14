@@ -1,5 +1,7 @@
 #include "svk/scene.h"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -43,7 +45,9 @@ void Navigator::requestPop() {
     runtime_.requestFrame();
 }
 
-bool Navigator::applyPending() {
+bool Navigator::applyPending(double timeSeconds) {
+    if (pending_ == Pending::None) return false;
+    if (transition_ != nullptr) finishTransition();
     if (pending_ == Pending::None) return false;
     // 先取出意图再执行生命周期，避免回调中的新导航意图被本次提交误清除。
     const Pending action = pending_;
@@ -51,25 +55,79 @@ bool Navigator::applyPending() {
 
     if (action == Pending::Push) {
         auto scene = std::move(pendingScene_);
-        pendingScene_.reset();
         if (scene == nullptr) return false;
-        if (!routes_.empty()) routes_.back()->scene->onPause();
+        Route* outgoing = routes_.empty() ? nullptr : routes_.back().get();
+        if (outgoing != nullptr) outgoing->scene->onPause();
         scene->attachRuntime(&runtime_);
         auto route = std::make_unique<Route>();
         route->id = nextRouteId_++;
         route->scene = std::move(scene);
         route->scene->onStart();
         routes_.push_back(std::move(route));
-        routes_.back()->scene->onResume();
+        if (outgoing != nullptr) {
+            transition_ = std::make_unique<Transition>();
+            transition_->startTime = timeSeconds;
+            transition_->snapshot = TransitionSnapshot{
+                TransitionKind::Push, outgoing->scene.get(), routes_.back()->scene.get(),
+                outgoing->id, routes_.back()->id, nextTransitionGeneration_++, 0.0F};
+        } else {
+            routes_.back()->scene->onResume();
+        }
         return true;
     }
 
     if (routes_.size() <= 1) return false;
     routes_.back()->scene->onPause();
-    routes_.back()->scene->onStop();
+    auto removed = std::move(routes_.back());
     routes_.pop_back();
-    routes_.back()->scene->onResume();
+    transition_ = std::make_unique<Transition>();
+    transition_->startTime = timeSeconds;
+    transition_->snapshot = TransitionSnapshot{
+        TransitionKind::Pop, removed->scene.get(), routes_.back()->scene.get(),
+        removed->id, routes_.back()->id, nextTransitionGeneration_++, 0.0F};
+    transition_->removed = std::move(removed);
     return true;
+}
+
+void Navigator::advanceTransition(double timeSeconds) {
+    if (transition_ == nullptr) return;
+    if (!std::isfinite(timeSeconds) || !std::isfinite(transition_->startTime)) {
+        finishTransition();
+        return;
+    }
+    const double elapsed = std::max(0.0, timeSeconds - transition_->startTime);
+    const float t = std::clamp(static_cast<float>(elapsed / kTransitionDurationSeconds), 0.0F, 1.0F);
+    transition_->snapshot.progress = 1.0F - std::pow(1.0F - t, 3.0F);
+    if (t >= 1.0F) finishTransition();
+}
+
+void Navigator::finishTransition() {
+    if (transition_ == nullptr) return;
+    auto completed = std::move(transition_);
+    transition_.reset();
+    completed->snapshot.progress = 1.0F;
+    if (completed->snapshot.kind == TransitionKind::Push) {
+        completed->snapshot.incoming->onResume();
+        return;
+    }
+    completed->snapshot.outgoing->onStop();
+    completed->removed.reset();
+    completed->snapshot.incoming->onResume();
+}
+
+std::optional<TransitionSnapshot> Navigator::transitionSnapshot() const {
+    if (transition_ == nullptr) return std::nullopt;
+    return transition_->snapshot;
+}
+
+View* Navigator::findView(RouteId routeId, ViewId viewId) {
+    for (const auto& route : routes_) {
+        if (route->id == routeId) return route->scene->root().findView(viewId);
+    }
+    if (transition_ != nullptr && transition_->removed != nullptr && transition_->removed->id == routeId) {
+        return transition_->removed->scene->root().findView(viewId);
+    }
+    return nullptr;
 }
 
 Scene* Navigator::current() const {

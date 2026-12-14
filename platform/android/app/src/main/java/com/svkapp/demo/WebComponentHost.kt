@@ -20,6 +20,7 @@ internal enum class WebHit { Unknown, Content, Horizontal }
 
 internal class InteractiveWebView(context: Context) : WebView(context) {
     var inputMode = WebInputMode.Native
+    var inputEnabled = true
     // JavascriptInterface 运行在 WebView 的桥接线程，只交换命中结果和归属。
     @Volatile var hit = WebHit.Unknown
     @Volatile var owner = GestureOwner.Web
@@ -28,13 +29,15 @@ internal class InteractiveWebView(context: Context) : WebView(context) {
     fun maxScrollY(): Int = (computeVerticalScrollRange() - computeVerticalScrollExtent()).coerceAtLeast(0)
 }
 
-// 同一 Route 内保持已创建的 WebView，按每帧的 View 身份和绘制顺序更新。
-// beginFrame/sync/endFrame 在 UI 线程组成一次完整快照；离开 Route 时销毁全部实例，
-// 暂时不可见的节点只隐藏不销毁，节点从快照消失时才移除并释放。
+// 按 RouteId + ViewId 保持 WebView，转场中可同时保留离场和入场 Route 的实例。
+// beginFrame/sync/endFrame 在 UI 线程组成一次完整快照；暂时不可见的节点只隐藏不销毁，
+// 节点从快照消失时才移除并释放，迟到的高度回调同时校验 Route 和 Entry 代次。
 class WebComponentHost(
     private val container: FrameLayout,
-    private val onDocumentHeight: (Long, Float) -> Unit,
+    private val onDocumentHeight: (Long, Long, Float) -> Unit,
 ) {
+    private data class WebKey(val routeId: Long, val viewId: Long)
+
     private class Entry(val view: InteractiveWebView) {
         var html: String? = null
         var url: String? = null
@@ -107,23 +110,18 @@ class WebComponentHost(
         }
     }
 
-    private var routeId = 0L
-    private val entries = mutableMapOf<Long, Entry>()
-    private val seen = mutableListOf<Long>()
-    private var mountedOrder = emptyList<Long>()
+    private val entries = mutableMapOf<WebKey, Entry>()
+    private val seen = mutableListOf<WebKey>()
+    private var mountedOrder = emptyList<WebKey>()
 
-    fun beginFrame(routeId: Long) {
-        // Route 身份变化意味着旧 Scene 已退出，即使 ViewId 数值相同也不能复用其 Web 实例。
-        if (this.routeId != routeId) {
-            destroy()
-            this.routeId = routeId
-        }
+    fun beginFrame() {
         seen.clear()
     }
 
     // 接收一个节点的完整帧描述。几何、来源和输入模式逐项比对，未变化的网页不重复加载。
     @SuppressLint("SetJavaScriptEnabled")
     fun sync(
+        routeId: Long,
         viewId: Long,
         left: Float,
         top: Float,
@@ -138,18 +136,22 @@ class WebComponentHost(
         background: Int,
         url: String,
         inputMode: Int,
+        inputEnabled: Boolean,
     ) {
-        seen.add(viewId)
+        val key = WebKey(routeId, viewId)
+        seen.add(key)
+        entries[key]?.view?.inputEnabled = inputEnabled
         if (clipRight <= clipLeft || clipBottom <= clipTop) {
-            entries[viewId]?.let { entry ->
+            entries[key]?.let { entry ->
                 entry.setPreRasterEnabled(false)
                 entry.view.visibility = View.INVISIBLE
             }
             return
         }
-        val entry = entries.getOrPut(viewId) { createWebView(viewId) }
+        val entry = entries.getOrPut(key) { createWebView(key) }
         val view = entry.view
         view.inputMode = WebInputMode.entries[inputMode]
+        view.inputEnabled = inputEnabled
         entry.left = left
         entry.top = top
         entry.right = left + width
@@ -192,12 +194,12 @@ class WebComponentHost(
         entry.applyScroll(scrollY.roundToInt())
         val wasHidden = view.visibility != View.VISIBLE
         view.visibility = View.VISIBLE
-        if (wasHidden && remote) requestContentHeight(viewId, entry)
+        if (wasHidden && remote) requestContentHeight(key, entry)
     }
 
     // 与上一帧共享实例和裁剪视口。固定视口只滚内部，整页平移时同步更新命中和局部裁剪。
-    fun syncScroll(viewId: Long, top: Float, scrollY: Float) {
-        val entry = entries[viewId] ?: return
+    fun syncScroll(routeId: Long, viewId: Long, top: Float, scrollY: Float) {
+        val entry = entries[WebKey(routeId, viewId)] ?: return
         if (top != entry.top) {
             entry.bottom += top - entry.top
             entry.top = top
@@ -209,21 +211,21 @@ class WebComponentHost(
 
     fun endFrame() {
         // 未出现在本帧描述中的节点才销毁；seen 也包含裁剪为空的节点，因此隐藏不会误删。
-        for (viewId in entries.keys.toList()) {
-            if (viewId !in seen) removeWebView(entries.remove(viewId)!!.view)
+        for (key in entries.keys.toList()) {
+            if (key !in seen) removeWebView(entries.remove(key)!!.view)
         }
         // bringToFront 按 ViewTree 顺序重排系统 Web，后面的节点位于更上层。
         val nextOrder = seen.filter { it in entries }
         if (nextOrder != mountedOrder) {
-            for (viewId in nextOrder) entries.getValue(viewId).view.bringToFront()
+            for (key in nextOrder) entries.getValue(key).view.bringToFront()
             mountedOrder = nextOrder
         }
     }
 
     internal fun findWebView(x: Float, y: Float): InteractiveWebView? {
-        for (viewId in mountedOrder.asReversed()) {
-            val entry = entries[viewId] ?: continue
-            if (entry.contains(x, y)) return entry.view
+        for (key in mountedOrder.asReversed()) {
+            val entry = entries[key] ?: continue
+            if (entry.view.inputEnabled && entry.contains(x, y)) return entry.view
         }
         return null
     }
@@ -244,7 +246,7 @@ class WebComponentHost(
         for (view in views) removeWebView(view)
     }
 
-    private fun createWebView(viewId: Long): Entry {
+    private fun createWebView(key: WebKey): Entry {
         val view = InteractiveWebView(container.context)
         view.settings.javaScriptEnabled = false
         view.settings.allowFileAccess = false
@@ -256,20 +258,20 @@ class WebComponentHost(
         view.isHorizontalScrollBarEnabled = false
         val entry = Entry(view)
         view.addJavascriptInterface(WebBridge(view) {
-            view.post { requestContentHeight(viewId, entry) }
+            view.post { requestContentHeight(key, entry) }
         }, "svkWeb")
         view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                requestContentHeight(viewId, entry)
+                requestContentHeight(key, entry)
             }
         }
         view.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                if (entries[viewId] !== entry) return
+                if (entries[key] !== entry) return
                 if (entry.url == null) return
                 val coordinated = entry.view.inputMode != WebInputMode.Native
                 view.evaluateJavascript("${NativeBridge.nativeWebInputScript()}($coordinated)", null)
-                requestContentHeight(viewId, entry)
+                requestContentHeight(key, entry)
             }
         }
         container.addView(view)
@@ -278,20 +280,20 @@ class WebComponentHost(
 
     // DOM 通知可能早于 Chromium 更新原生滚动范围。只在相应的页面状态可绘制后回报，
     // 期间若换页、移除节点或又发生重排，旧回调作废。
-    private fun requestContentHeight(viewId: Long, entry: Entry) {
+    private fun requestContentHeight(key: WebKey, entry: Entry) {
         val view = entry.view
-        if (entries[viewId] !== entry || entry.url == null || view.visibility != View.VISIBLE) return
+        if (entries[key] !== entry || entry.url == null || view.visibility != View.VISIBLE) return
         val source = entry.url
         view.postVisualStateCallback(++entry.visualRequest, object : WebView.VisualStateCallback() {
             override fun onComplete(requestId: Long) {
-                if (entries[viewId] !== entry || source != entry.url || entry.visualRequest != requestId) return
+                if (entries[key] !== entry || source != entry.url || entry.visualRequest != requestId) return
                 if (view.height <= 0 || view.visibility != View.VISIBLE) return
                 // 首次同步时文档可能尚未排版。即便高度和离开 Route 时相同，也要重试原偏移。
                 entry.applyScroll(entry.scrollY)
                 val height = view.height.toFloat() + view.maxScrollY()
                 if (entry.reportedHeight == height) return
                 entry.reportedHeight = height
-                onDocumentHeight(viewId, height)
+                onDocumentHeight(key.routeId, key.viewId, height)
             }
         })
     }

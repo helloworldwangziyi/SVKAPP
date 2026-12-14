@@ -4,11 +4,11 @@ import { WebComponentState } from './WebComponentHost';
 
 export class FrameHost {
   private frameCallback: () => void;
-  private syncWebCallback: (routeId: number, states: WebComponentState[]) => void;
+  private syncWebCallback: (states: WebComponentState[]) => void;
 
   constructor(
     frameCallback: () => void,
-    syncWebCallback: (routeId: number, states: WebComponentState[]) => void,
+    syncWebCallback: (states: WebComponentState[]) => void,
   ) {
     this.frameCallback = frameCallback;
     this.syncWebCallback = syncWebCallback;
@@ -18,8 +18,8 @@ export class FrameHost {
     this.frameCallback();
   }
 
-  syncWebViews(routeId: number, states: WebComponentState[]): void {
-    this.syncWebCallback(routeId, states);
+  syncWebViews(states: WebComponentState[]): void {
+    this.syncWebCallback(states);
   }
 }
 
@@ -43,8 +43,8 @@ export class RuntimeHost {
     return svkNative.webTouch(this.app, action, pointerId, x, y, time, hit);
   }
 
-  setWebDocumentHeight(viewId: number, height: number): void {
-    if (this.app !== null) svkNative.setWebDocumentHeight(this.app, viewId, height);
+  setWebDocumentHeight(routeId: number, viewId: number, height: number): void {
+    if (this.app !== null) svkNative.setWebDocumentHeight(this.app, routeId, viewId, height);
   }
 
   render(renderer: object, overlayRenderer: object, timeSeconds: number): boolean {

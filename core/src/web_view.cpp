@@ -61,7 +61,7 @@ void WebView::collectWebComponents(std::vector<WebComponentDescriptor>& componen
         ? std::min(scrollOffset_, std::max(0.0F, documentHeight_ - frame().height))
         : scrollOffset_;
     components.push_back(WebComponentDescriptor{
-        id(), frame(), visibleBounds, offset, html_, documentHeight_, background_.value, url_, inputMode_});
+        0, id(), frame(), visibleBounds, offset, html_, documentHeight_, background_.value, url_, inputMode_});
 }
 
 } // namespace svk

@@ -40,9 +40,16 @@ void Application::setViewport(float width, float height, Insets safeInsets) {
 
 bool Application::dispatchPointer(const PointerEvent& event) {
     if (paused_ || navigator_.current() == nullptr) return false;
+    clockSeconds_ = event.timeSeconds;
+    navigator_.advanceTransition(clockSeconds_);
+    flushNavigation(clockSeconds_);
+    if (navigator_.transitioning()) {
+        input_.cancel();
+        return true;
+    }
     syncInputRoot();
     const bool handled = input_.dispatch(event);
-    flushNavigation();
+    flushNavigation(clockSeconds_);
     syncInputRoot();
     return handled;
 }
@@ -50,57 +57,87 @@ bool Application::dispatchPointer(const PointerEvent& event) {
 bool Application::handleBack() {
     if (paused_ || navigator_.current() == nullptr) return false;
     input_.cancel();
+    flushNavigation(clockSeconds_);
+    navigator_.finishTransition();
     if (navigator_.current()->handleBack()) return true;
     if (navigator_.size() <= 1) return false;
     navigator_.requestPop();
-    flushNavigation();
+    flushNavigation(clockSeconds_);
     syncInputRoot();
     return true;
 }
 
 bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanvas, bool* webScrollOnly) {
     if (webScrollOnly != nullptr) *webScrollOnly = false;
-    flushNavigation();
+    clockSeconds_ = timeSeconds;
+    flushNavigation(clockSeconds_);
+    navigator_.advanceTransition(clockSeconds_);
+    flushNavigation(clockSeconds_);
     syncInputRoot();
     Scene* scene = navigator_.current();
     if (scene == nullptr) return false;
 
-    // 动画只推进状态并标 dirty；onFrame 提交的导航必须在读取 root 前落定。
+    // 转场只推进目标 Scene；离场 Scene 已暂停并保留当前画面状态。
     scene->onFrame(timeSeconds);
-    flushNavigation();
+    flushNavigation(clockSeconds_);
+    navigator_.advanceTransition(clockSeconds_);
     syncInputRoot();
     scene = navigator_.current();
-    View& root = scene->root();
-    // 当前实现按根子树整体重排，布局结果同时供自绘、命中和 Web 几何使用。
-    if (viewportDirty_ || (root.dirtyFlags() & DirtyLayout) != 0U) {
-        root.measure(Constraints::tight(Size{safeFrame_.width, safeFrame_.height}));
-        root.layout(safeFrame_);
+    if (scene == nullptr) return false;
+
+    const auto transition = navigator_.transitionSnapshot();
+    if (transition != std::nullopt) {
+        layoutScene(*transition->outgoing);
+        layoutScene(*transition->incoming);
+    } else {
+        layoutScene(*scene);
     }
 
-    // 仅 Web 内部偏移变化时保留主命令缓冲区，Overlay 和 Web 描述仍在下方完整更新。
-    if (webScrollOnly != nullptr && !viewportDirty_ && renderedRoute_ == currentRouteId() &&
-        root.dirtyFlags() == DirtyWebScroll && !canvas.commands().empty()) {
+    View& root = scene->root();
+    const bool reuseMain = webScrollOnly != nullptr && transition == std::nullopt && !renderedTransition_ &&
+        !viewportDirty_ && renderedRoute_ == currentRouteId() && root.dirtyFlags() == DirtyWebScroll &&
+        !canvas.commands().empty();
+    if (reuseMain) {
         *webScrollOnly = true;
     } else {
         canvas.clear();
         canvas.drawRect(Rect{0.0F, 0.0F, viewportWidth_, viewportHeight_}, Color::rgba(248, 249, 252));
-        root.draw(canvas);
     }
-    if (overlayCanvas != nullptr) {
-        overlayCanvas->clear();
-        scene->drawOverlay(*overlayCanvas);
-    }
+    if (overlayCanvas != nullptr) overlayCanvas->clear();
     webComponents_.clear();
-    root.collectWebComponents(webComponents_, root.frame());
+
+    if (transition != std::nullopt) {
+        const float width = std::max(0.0F, viewportWidth_);
+        const float progress = transition->progress;
+        const bool push = transition->kind == TransitionKind::Push;
+        // 两页全宽首尾相接，避免系统 Web 与另一页主 Canvas 在重叠区域产生交叉层级。
+        const float outgoingX = push ? -width * progress : width * progress;
+        const float incomingX = push ? width * (1.0F - progress) : -width * (1.0F - progress);
+        if (push) {
+            appendSceneFrame(*transition->outgoing, transition->outgoingRoute, outgoingX,
+                             canvas, overlayCanvas, true, !reuseMain);
+            appendSceneFrame(*transition->incoming, transition->incomingRoute, incomingX,
+                             canvas, overlayCanvas, true, !reuseMain);
+        } else {
+            appendSceneFrame(*transition->incoming, transition->incomingRoute, incomingX,
+                             canvas, overlayCanvas, true, !reuseMain);
+            appendSceneFrame(*transition->outgoing, transition->outgoingRoute, outgoingX,
+                             canvas, overlayCanvas, true, !reuseMain);
+        }
+    } else {
+        appendSceneFrame(*scene, currentRouteId(), 0.0F, canvas, overlayCanvas, false, !reuseMain);
+    }
+
     renderedRoute_ = currentRouteId();
-    root.clearDirty();
+    renderedTransition_ = transition != std::nullopt;
     viewportDirty_ = false;
-    return !paused_ && scene->needsFrame();
+    return !paused_ && (navigator_.transitioning() || scene->needsFrame());
 }
 
 void Application::onPause() {
     if (paused_) return;
     input_.cancel();
+    navigator_.finishTransition();
     if (navigator_.current() != nullptr) navigator_.current()->onPause();
     paused_ = true;
 }
@@ -129,16 +166,31 @@ View* Application::findView(ViewId id) const {
     return navigator_.current() == nullptr ? nullptr : navigator_.current()->root().findView(id);
 }
 
+View* Application::findView(RouteId routeId, ViewId id) {
+    return navigator_.findView(routeId, id);
+}
+
 GestureOwner Application::dispatchWebPointer(const PointerEvent& event, WebHit hit) {
     if (paused_ || navigator_.current() == nullptr) return GestureOwner::Web;
+    clockSeconds_ = event.timeSeconds;
+    navigator_.advanceTransition(clockSeconds_);
+    flushNavigation(clockSeconds_);
+    if (navigator_.transitioning()) {
+        input_.cancel();
+        return GestureOwner::Scene;
+    }
     syncInputRoot();
     const auto owner = input_.dispatchWeb(event, hit);
-    flushNavigation();
+    flushNavigation(clockSeconds_);
     return owner;
 }
 
 bool Application::setWebDocumentHeight(ViewId id, float height) {
-    auto* webView = dynamic_cast<WebView*>(findView(id));
+    return setWebDocumentHeight(currentRouteId(), id, height);
+}
+
+bool Application::setWebDocumentHeight(RouteId routeId, ViewId id, float height) {
+    auto* webView = dynamic_cast<WebView*>(findView(routeId, id));
     if (webView == nullptr || !std::isfinite(height)) return false;
     const float updated = std::max(0.0F, height);
     if (webView->documentHeight() == updated) return true;
@@ -147,12 +199,53 @@ bool Application::setWebDocumentHeight(ViewId id, float height) {
     return true;
 }
 
-void Application::flushNavigation() {
+void Application::flushNavigation(double timeSeconds) {
     if (!navigator_.hasPending()) return;
-    // 所有导航共用同一边界：先取消旧页输入，再提交 Route，最后重绑命中根。
+    // 新意图先落定旧转场，再由 Navigator 唯一提交下一组逻辑 Route。
     input_.cancel();
-    navigator_.applyPending();
+    navigator_.applyPending(timeSeconds);
     syncInputRoot();
+}
+
+void Application::layoutScene(Scene& scene) {
+    View& root = scene.root();
+    if (!viewportDirty_ && (root.dirtyFlags() & DirtyLayout) == 0U) return;
+    root.measure(Constraints::tight(Size{safeFrame_.width, safeFrame_.height}));
+    root.layout(safeFrame_);
+}
+
+void Application::appendSceneFrame(Scene& scene, RouteId routeId, float translationX,
+                                   Canvas& canvas, Canvas* overlayCanvas, bool transitioning, bool drawMain) {
+    View& root = scene.root();
+    const bool translated = translationX != 0.0F;
+    if (drawMain) {
+        if (translated) canvas.pushTranslation(translationX, 0.0F);
+        root.draw(canvas);
+        if (translated) canvas.popTranslation();
+    }
+    if (overlayCanvas != nullptr) {
+        if (translated) overlayCanvas->pushTranslation(translationX, 0.0F);
+        scene.drawOverlay(*overlayCanvas);
+        if (translated) overlayCanvas->popTranslation();
+    }
+
+    const size_t first = webComponents_.size();
+    root.collectWebComponents(webComponents_, root.frame());
+    const Rect viewport{0.0F, 0.0F, viewportWidth_, viewportHeight_};
+    for (size_t index = first; index < webComponents_.size(); ++index) {
+        auto& component = webComponents_[index];
+        component.routeId = routeId;
+        component.bounds.x += translationX;
+        component.clipBounds.x += translationX;
+        const Rect translatedClip = component.clipBounds;
+        const float left = std::max(translatedClip.left(), viewport.left());
+        const float top = std::max(translatedClip.top(), viewport.top());
+        const float right = std::min(translatedClip.right(), viewport.right());
+        const float bottom = std::min(translatedClip.bottom(), viewport.bottom());
+        component.clipBounds = Rect{left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
+        if (transitioning) component.inputEnabled = false;
+    }
+    root.clearDirty();
 }
 
 void Application::syncInputRoot() {

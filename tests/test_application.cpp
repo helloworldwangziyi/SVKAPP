@@ -46,12 +46,44 @@ void pointer(Application& application, PointerAction action, float x, float y, d
     application.dispatchPointer(PointerEvent{action, id, svk::Point{x, y}, time});
 }
 
-void click(Application& application, svk::ViewId id, double time) {
+void dispatchClick(Application& application, svk::ViewId id, double time) {
     auto* view = application.findView(id);
     CHECK(view != nullptr);
     const auto frame = view->frame();
     pointer(application, PointerAction::Down, frame.centerX(), frame.centerY(), time);
     pointer(application, PointerAction::Up, frame.centerX(), frame.centerY(), time + 0.04);
+}
+
+void click(Application& application, svk::ViewId id, double time) {
+    const auto route = application.currentRouteId();
+    dispatchClick(application, id, time);
+    if (route != application.currentRouteId() && application.transitioning()) {
+        Canvas canvas;
+        application.render(canvas, time + 0.30);
+    }
+}
+
+const svk::DrawText* findText(const Canvas& canvas, const std::string& value) {
+    for (const auto& command : canvas.commands()) {
+        if (const auto* text = std::get_if<svk::DrawText>(&command); text != nullptr && text->text == value) {
+            return text;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<float> translationX(const Canvas& canvas) {
+    std::vector<float> values;
+    for (const auto& command : canvas.commands()) {
+        if (const auto* translation = std::get_if<svk::PushTranslation>(&command)) {
+            values.push_back(translation->x);
+        }
+    }
+    return values;
+}
+
+bool hasTranslation(const Canvas& canvas) {
+    return !translationX(canvas).empty();
 }
 
 void revealLinked(Application& application, double time) {
@@ -78,6 +110,27 @@ std::string text(Application& application, svk::ViewId id) {
     CHECK(view != nullptr);
     return view->text();
 }
+
+class ProbeScene final : public svk::Scene {
+public:
+    ProbeScene(const std::string& name, std::vector<std::string>& events)
+        : Scene(name), root_(1), events_(events) {
+        root_.layoutParams().width = svk::Dimension::matchParent();
+        root_.layoutParams().height = svk::Dimension::matchParent();
+        attachRoot(root_);
+    }
+
+    ~ProbeScene() override { events_.push_back(name() + ":destroy"); }
+    svk::View& root() override { return root_; }
+    void onStart() override { events_.push_back(name() + ":start"); }
+    void onResume() override { events_.push_back(name() + ":resume"); }
+    void onPause() override { events_.push_back(name() + ":pause"); }
+    void onStop() override { events_.push_back(name() + ":stop"); }
+
+private:
+    svk::Column root_;
+    std::vector<std::string>& events_;
+};
 
 void testColumnLayout() {
     svk::Column root(1);
@@ -150,6 +203,124 @@ void testNavigationAndStateRestore() {
         application->render(canvas, time + 0.10);
     }
     CHECK(application->routeCount() == 1);
+}
+
+void testTransitionFramesAndInputGate() {
+    auto application = makeApplication();
+    Canvas canvas;
+    dispatchClick(*application, svkapp::demo_ids::homeDetail, 1.0);
+    CHECK(application->activeScene()->name() == "detail");
+    CHECK(application->transitioning());
+
+    application->render(canvas, 1.04);
+    CHECK_NEAR(application->transitionProgress(), 0.0F, 0.001F);
+    CHECK(findText(canvas, "自绘详情 B") != nullptr);
+    auto offsets = translationX(canvas);
+    CHECK(offsets.size() == 1);
+    CHECK_NEAR(offsets[0], 400.0F, 0.001F);
+
+    application->render(canvas, 1.16);
+    CHECK(application->transitionProgress() > 0.0F);
+    CHECK(application->transitionProgress() < 1.0F);
+    offsets = translationX(canvas);
+    CHECK(offsets.size() == 2);
+    CHECK_NEAR(offsets[0], -350.0F, 0.001F);
+    CHECK_NEAR(offsets[1], 50.0F, 0.001F);
+
+    dispatchClick(*application, svkapp::demo_ids::detailBack, 1.17);
+    CHECK(application->routeCount() == 2);
+    CHECK(application->activeScene()->name() == "detail");
+
+    application->render(canvas, 1.30);
+    CHECK(!application->transitioning());
+    CHECK(!hasTranslation(canvas));
+    CHECK_NEAR(findText(canvas, "自绘详情 B")->bounds.x, 24.0F, 0.001F);
+
+    dispatchClick(*application, svkapp::demo_ids::detailBack, 2.0);
+    CHECK(application->activeScene()->name() == "home");
+    CHECK(application->routeCount() == 1);
+    CHECK(application->transitioning());
+    application->render(canvas, 2.04);
+    CHECK(findText(canvas, "自绘详情 B") != nullptr);
+    offsets = translationX(canvas);
+    CHECK(offsets.size() == 1);
+    CHECK_NEAR(offsets[0], -400.0F, 0.001F);
+
+    application->render(canvas, 2.16);
+    CHECK(findText(canvas, "自绘详情 B") != nullptr);
+    offsets = translationX(canvas);
+    CHECK(offsets.size() == 2);
+    CHECK_NEAR(offsets[0], -50.0F, 0.001F);
+    CHECK_NEAR(offsets[1], 350.0F, 0.001F);
+    application->render(canvas, 2.30);
+    CHECK(!application->transitioning());
+    CHECK(findText(canvas, "自绘详情 B") == nullptr);
+    CHECK_NEAR(findText(canvas, "SVKApp 自绘首页")->bounds.x, 24.0F, 0.001F);
+    CHECK(!hasTranslation(canvas));
+
+    dispatchClick(*application, svkapp::demo_ids::homeDetail, 3.0);
+    CHECK(application->transitioning());
+    application->render(canvas, NAN);
+    CHECK(!application->transitioning());
+    CHECK(application->activeScene()->name() == "detail");
+}
+
+void testTransitionLifecycleAndInterruption() {
+    Application application(svk::AppConfig{});
+    std::vector<std::string> events;
+    application.setInitialScene(std::make_unique<ProbeScene>("A", events));
+    application.setViewport(400.0F, 800.0F, svk::Insets{});
+    Canvas canvas;
+    application.render(canvas, 0.0);
+    events.clear();
+
+    application.pushScene(std::make_unique<ProbeScene>("B", events));
+    application.render(canvas, 1.0);
+    CHECK(application.transitioning());
+    CHECK(events.size() == 2);
+    CHECK(events[0] == "A:pause");
+    CHECK(events[1] == "B:start");
+
+    application.render(canvas, 1.10);
+    CHECK(application.transitioning());
+    application.onPause();
+    CHECK(!application.transitioning());
+    CHECK(events.size() == 4);
+    CHECK(events[2] == "B:resume");
+    CHECK(events[3] == "B:pause");
+    application.onResume();
+    CHECK(events.size() == 5);
+    CHECK(events[4] == "B:resume");
+
+    events.clear();
+    application.popScene();
+    application.render(canvas, 2.0);
+    CHECK(application.activeScene()->name() == "A");
+    CHECK(application.findView(2, 1) != nullptr);
+    CHECK(events.size() == 1);
+    CHECK(events[0] == "B:pause");
+
+    application.render(canvas, 2.10);
+    CHECK(application.findView(2, 1) != nullptr);
+    CHECK(events.size() == 1);
+    application.render(canvas, 2.30);
+    CHECK(!application.transitioning());
+    CHECK(application.findView(2, 1) == nullptr);
+    CHECK(events.size() == 4);
+    CHECK(events[1] == "B:stop");
+    CHECK(events[2] == "B:destroy");
+    CHECK(events[3] == "A:resume");
+
+    events.clear();
+    application.pushScene(std::make_unique<ProbeScene>("C", events));
+    application.render(canvas, 3.0);
+    CHECK(application.transitioning());
+    CHECK(application.handleBack());
+    CHECK(application.activeScene()->name() == "A");
+    CHECK(application.routeCount() == 1);
+    application.render(canvas, 3.30);
+    CHECK(!application.transitioning());
+    CHECK(application.routeCount() == 1);
 }
 
 void testLinkedPagingScrollAndDrawer() {
@@ -353,7 +524,7 @@ void testWebComponentVisibility() {
     CHECK(application->webComponents()[1].html.find("自选 WebView") != std::string::npos);
 
     CHECK(application->handleBack());
-    application->render(canvas, 4.0);
+    application->render(canvas, 4.50);
     CHECK(application->activeScene()->name() == "home");
     CHECK(application->webComponents().empty());
 }
@@ -606,7 +777,7 @@ void testDualWebNavigationAndLayout() {
     pointer(*application, PointerAction::Up, firstMenuItem.x, firstMenuItem.y, 3.04);
     CHECK(application->activeScene()->name() == "dual_web");
     CHECK(application->routeCount() == 3);
-    application->render(canvas, 3.10);
+    application->render(canvas, 3.40);
 
     const auto* left = application->findView(svkapp::demo_ids::dualWebLeft);
     const auto* right = application->findView(svkapp::demo_ids::dualWebRight);
@@ -658,6 +829,79 @@ void testDualWebNavigationAndLayout() {
     CHECK(application->routeCount() == 2);
 }
 
+void testWebTransitionRouteIdentity() {
+    auto application = makeApplication();
+    Canvas canvas;
+    dispatchClick(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.30);
+    const auto linkedRoute = application->currentRouteId();
+
+    click(*application, svkapp::demo_ids::linkedMenu, 2.0);
+    application->render(canvas, 2.30);
+    const auto linkedFrame = application->findView(svkapp::demo_ids::linkedRoot)->frame();
+    const float density = application->density();
+    const float drawerWidth = linkedFrame.width * 0.34F;
+    const svk::Point firstMenuItem{
+        linkedFrame.right() - drawerWidth * 0.5F,
+        linkedFrame.y + (60.0F + 82.0F + 23.0F) * density,
+    };
+    pointer(*application, PointerAction::Down, firstMenuItem.x, firstMenuItem.y, 3.0);
+    pointer(*application, PointerAction::Up, firstMenuItem.x, firstMenuItem.y, 3.04);
+    CHECK(application->activeScene()->name() == "dual_web");
+    const auto dualRoute = application->currentRouteId();
+    CHECK(dualRoute != linkedRoute);
+
+    application->render(canvas, 3.16);
+    CHECK(application->transitioning());
+    CHECK(application->webComponents().size() == 4);
+    size_t linkedComponents = 0;
+    size_t dualComponents = 0;
+    for (const auto& component : application->webComponents()) {
+        CHECK(!component.inputEnabled);
+        if (component.routeId == linkedRoute) ++linkedComponents;
+        if (component.routeId == dualRoute) {
+            ++dualComponents;
+            if (component.viewId == svkapp::demo_ids::dualWebLeft) {
+                CHECK(component.inputMode == svk::WebInputMode::Native);
+                CHECK_NEAR(component.bounds.x, 50.0F, 0.001F);
+            }
+            if (component.viewId == svkapp::demo_ids::dualWebRight) {
+                CHECK(component.inputMode == svk::WebInputMode::Native);
+            }
+        }
+    }
+    CHECK(linkedComponents == 2);
+    CHECK(dualComponents == 2);
+    CHECK(application->setWebDocumentHeight(linkedRoute, svkapp::demo_ids::linkedNewsWeb, 1600.0F));
+    CHECK(application->setWebDocumentHeight(dualRoute, svkapp::demo_ids::dualWebLeft, 1700.0F));
+    CHECK(!application->setWebDocumentHeight(linkedRoute, svkapp::demo_ids::dualWebLeft, 1700.0F));
+
+    application->render(canvas, 3.40);
+    CHECK(!application->transitioning());
+    CHECK(application->webComponents().size() == 2);
+    for (const auto& component : application->webComponents()) {
+        CHECK(component.routeId == dualRoute);
+        CHECK(component.inputEnabled);
+        CHECK(component.inputMode == svk::WebInputMode::Native);
+    }
+    CHECK(application->setWebDocumentHeight(linkedRoute, svkapp::demo_ids::linkedNewsWeb, 1800.0F));
+
+    dispatchClick(*application, svkapp::demo_ids::dualWebBack, 4.0);
+    application->render(canvas, 4.16);
+    CHECK(application->transitioning());
+    CHECK(application->webComponents().size() == 4);
+    for (const auto& component : application->webComponents()) {
+        if (component.routeId == dualRoute && component.viewId == svkapp::demo_ids::dualWebLeft) {
+            CHECK_NEAR(component.bounds.x, 350.0F, 0.001F);
+        }
+    }
+    application->render(canvas, 4.40);
+    CHECK(!application->transitioning());
+    CHECK(application->webComponents().size() == 2);
+    for (const auto& component : application->webComponents()) CHECK(component.routeId == linkedRoute);
+    CHECK(!application->setWebDocumentHeight(dualRoute, svkapp::demo_ids::dualWebLeft, 1800.0F));
+}
+
 void testLifecycleCancelsInput() {
     auto application = makeApplication();
     const auto frame = application->findView(svkapp::demo_ids::homeIncrement)->frame();
@@ -675,6 +919,8 @@ int main() {
         {"Column layout", testColumnLayout},
         {"Button cancel and multi pointer", testButtonCancelAndMultiPointer},
         {"Navigation and state restore", testNavigationAndStateRestore},
+        {"Transition frames and input gate", testTransitionFramesAndInputGate},
+        {"Transition lifecycle and interruption", testTransitionLifecycleAndInterruption},
         {"Linked paging scroll and drawer", testLinkedPagingScrollAndDrawer},
         {"Horizontal paging does not skip", testHorizontalPagingDoesNotSkip},
         {"Web source switching", testWebSourceSwitching},
@@ -684,6 +930,7 @@ int main() {
         {"Web gesture ownership", testWebGestureOwnership},
         {"Remote Web content height", testRemoteWebContentHeight},
         {"Dual Web navigation and layout", testDualWebNavigationAndLayout},
+        {"Web transition Route identity", testWebTransitionRouteIdentity},
         {"Lifecycle cancels input", testLifecycleCancelsInput},
     };
     int failed = 0;

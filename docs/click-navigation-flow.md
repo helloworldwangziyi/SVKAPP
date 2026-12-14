@@ -1,15 +1,16 @@
-# 点击导航全流程：从 Button Up 到新 Scene 绘制
+# 点击导航与转场全流程：从 Button Up 到双 Scene 动画
 
 ## 1. 学习目标
 
 读完本文，应能独立回答：
 
-1. 点击自绘 Button 后，`onClick` 是如何被调用的？
-2. `navigateTo()` 为什么只登记导航意图，没有立即修改 Route 栈？
-3. `runtime_.requestFrame()` 和 `Navigator::applyPending()` 分别负责什么？
-4. 为什么按钮点击后通常不需要等下一帧，`activeScene()` 就已经变成新页面？
-5. Android 的 `Choreographer`、JNI 和 `Application::render()` 如何接上新页面绘制？
-6. 为什么 `dispatchPointer()` 和 `render()` 都要调用 `flushNavigation()`？
+1. `navigateTo()` 为什么只登记导航意图？
+2. 为什么按钮点击后通常不需要等下一帧，`activeScene()` 就已经变成新页面？
+3. 逻辑 Route 切换与视觉转场完成有什么区别？
+4. Push/Pop 期间新旧 Scene 如何存活、绘制和执行生命周期？
+5. `requestFrame()`、`applyPending()` 和 `advanceTransition()` 分别负责什么？
+6. 转场中输入、系统返回、前后台和连续导航如何落定？
+7. Android、鸿蒙如何同步 Canvas、Overlay 和系统 Web？
 
 本文以首页 A 点击“进入自绘详情”进入详情页 B 为例。
 
@@ -17,84 +18,48 @@
 
 ```text
 Button Up
-  → onClick 提交导航意图
-  → 输入回调退出后统一提交 Route 变化
-  → requestFrame 请求平台安排绘制
-  → 下一帧布局并绘制新 Scene
+  → onClick 登记导航意图
+  → 输入回调退出后开始导航事务，立即确定逻辑 Route
+  → 后续帧用同一时钟推进新旧 Scene 的全宽滑动
+  → 到达终点后完成 onResume / onStop / 销毁并恢复输入
 ```
 
-这里有两条相互协作、职责独立的链路：
+两条链路职责独立：
 
 ```text
-导航链路：requestPush → pending → flushNavigation → applyPending
-绘制链路：requestFrame → 平台帧调度 → render → Canvas 命令 → 系统 onDraw
+导航链路：requestPush → pending → flushNavigation → applyPending → transition
+绘制链路：requestFrame → 平台帧调度 → render → Canvas/Web 快照 → 系统合成
 ```
 
-`requestFrame()` 只请求画面更新，不负责执行导航。`applyPending()` 只提交导航，不负责把新页面画到屏幕上。
+`requestFrame()` 只请求画面更新。`applyPending()` 确定逻辑导航结果并创建转场。`advanceTransition()` 只推进当前转场，不会重复执行上一次的 Push。
 
 ## 3. 参与对象与职责
 
 | 对象 | 职责 |
 | --- | --- |
-| `InputDispatcher` | 在 Down 时确定目标，把 Move/Up/Cancel 固定投递给同一 View |
+| `InputDispatcher` | Down 时确定目标，把整段手势固定投递给同一 View |
 | `Button` | 维护 pressed，在有效 Up 时调用一次 `onClick` |
-| `Scene` | 拥有页面状态和 ViewTree，通过 `navigateTo()` / `navigateBack()` 提交导航意图 |
-| `SceneRuntime` | Scene 面向 Application 的接口，提供请求帧、push、pop |
-| `Application` | 串联输入、导航提交、帧生成和平台生命周期 |
-| `Navigator` | 唯一拥有 Route 栈，保存 pending 意图并执行 Scene 生命周期 |
-| `Route` | 导航栈条目，持有 RouteId 和一个 Scene |
-| `AndroidHost` | 持有 Application，并把 core 的帧请求通过 JNI 转给 Kotlin |
-| `SceneHostLayout` | 使用 Choreographer 合并和调度 Android 帧 |
-| `CanvasRenderer` | 在系统 onDraw 中执行 core 已生成的绘制命令 |
+| `Scene` | 拥有页面状态和 ViewTree，提交 Push/Pop 意图 |
+| `Application` | 串联输入门控、导航边界、转场帧、平台生命周期 |
+| `Navigator` | 唯一写入 Route 栈，拥有当前转场和被 Pop 的离场 Route |
+| `TransitionSnapshot` | 一次转场的只读画面描述，包含双 Scene、RouteId、generation 和进度 |
+| `CanvasRenderer` | 执行图元、Clip 和平移命令，不推进页面状态 |
+| `WebComponentHost` | 按 RouteId + ViewId 保留系统 Web，并应用同一帧的几何 |
 
-关键所有权关系：
+所有权关系：
 
 ```text
 Application
   └─ Navigator
-      └─ Route 栈
-          └─ Scene
-              └─ ViewTree
-                  └─ Button
+      ├─ Route 栈
+      │   └─ Scene → ViewTree
+      └─ Transition
+          └─ removed：Pop 已逻辑出栈、仍等待退场完成的 Route
 ```
 
-当前 Button、ViewTree 和 Scene 具有共同的生命周期。导航销毁 Scene 时，也会销毁其中的 Button。
+Push 的旧 Route 仍位于栈内。Pop 的旧 Route 在逻辑上立即出栈，但由 `Transition::removed` 持有到动画结束。
 
-## 4. 前置过程：Button 为什么能收到 Up
-
-### 4.1 Down 时确定唯一目标
-
-Android 原始触摸经过 JNI 转为 `PointerEvent`，进入：
-
-```text
-Application.dispatchPointer()
-  → InputDispatcher.dispatch()
-  → 当前 Scene.root.hitTest()
-  → Button.onPointerEvent(Down)
-```
-
-Down 命中后，`InputDispatcher` 保存目标 Button 和 pointerId。后续 Move/Up 不再重新命中，避免页面内容轻微移动后把手势投给另一个 View。
-
-相关代码：
-
-- `core/src/input.cpp:31`
-- `core/src/view.cpp:134`
-- `core/src/view.cpp:333`
-
-### 4.2 Up 时先结束输入会话，再执行 onClick
-
-有效 Up 的处理顺序是：
-
-```text
-InputDispatcher 清除 target_ / pointerId_
-  → Button.onPointerEvent(Up)
-  → 清除 pressed
-  → 满足点击条件时调用 onClick
-```
-
-先清除输入目标，再执行业务回调，可以避免回调请求导航时，分发器仍把旧 Button 视为活动所有者。
-
-## 5. onClick 如何变成导航意图
+## 4. 从 Button Up 到 pending
 
 首页按钮注册：
 
@@ -102,14 +67,6 @@ InputDispatcher 清除 target_ / pointerId_
 detail->setOnClick([this] {
     navigateTo<DetailScene>(density_);
 });
-```
-
-`navigateTo()` 展开后相当于：
-
-```cpp
-runtime()->pushScene(
-    std::make_unique<DetailScene>(density_)
-);
 ```
 
 调用链：
@@ -121,9 +78,7 @@ Scene.navigateTo()
   → Navigator.requestPush()
 ```
 
-`SceneRuntime` 是接口，`Application` 是它的具体实现。Scene 因而不需要了解 Navigator、JNI 或 Android 宿主。
-
-`Navigator::requestPush()` 做三件事：
+`requestPush()` 保存新页面、设置意图并请求帧：
 
 ```cpp
 pendingScene_ = std::move(scene);
@@ -131,444 +86,285 @@ pending_ = Pending::Push;
 runtime_.requestFrame();
 ```
 
-见 `core/src/scene.cpp:32`。
-
-此时状态为：
+此时：
 
 ```text
-routes_：仍然是原来的 Route 栈，HomeScene 仍是 current
-pendingScene_：持有已经创建的 DetailScene
+routes_：仍只有 Home Route
+pendingScene_：已经创建的 DetailScene
 pending_：Push
+current：HomeScene
 ```
 
-`pendingScene_` 表示“已经提出、等待提交的导航”；它还不是可见页面，也不会接收输入。
+`navigateBack()` 经过 `Application.popScene()` 和 `Navigator.requestPop()` 登记 `Pending::Pop`。pending 只有一个槽位，新意图覆盖旧意图，避免连续点击形成无界队列。
 
-## 6. requestFrame 到底做了什么
+## 5. 输入边界立即开始导航事务
 
-### 6.1 从 Navigator 到 Application
-
-Application 构造 Navigator 时传入自己：
-
-```cpp
-navigator_(*this)
-```
-
-所以 Navigator 中的：
-
-```cpp
-runtime_.requestFrame();
-```
-
-会通过虚函数进入：
-
-```cpp
-void Application::requestFrame() {
-    if (config_.requestFrame) config_.requestFrame();
-}
-```
-
-见 `core/src/application.cpp:116`。
-
-`config_.requestFrame` 是平台注入的回调。core 只表达“需要一帧”，不知道 Android 使用 Choreographer，也不知道鸿蒙使用什么帧机制。
-
-### 6.2 Android 的异步帧请求
-
-Android 创建 Application 时注入：
-
-```cpp
-config.requestFrame = [this] {
-    requestFrame();
-};
-```
-
-后续链路为：
+`Application::dispatchPointer()` 在输入分发后调用 `flushNavigation(event.timeSeconds)`：
 
 ```text
-Application.requestFrame()
-  → AndroidHost.requestFrame()
-  → JNI CallVoidMethod()
-  → SceneHostLayout.requestFrame()
-  → Choreographer.postFrameCallback()
+取消旧输入会话
+  → Navigator.applyPending(timeSeconds)
+  → 绑定逻辑目标 Scene 的输入根
 ```
 
-Kotlin 侧使用 `frameScheduled` 合并重复请求：
+见 `core/src/application.cpp` 的 `dispatchPointer()` 和 `flushNavigation()`。
 
-```kotlin
-if (running && !frameScheduled) {
-    frameScheduled = true
-    choreographer.postFrameCallback(frameCallback)
-}
-```
-
-见 `platform/android/app/src/main/java/com/svkapp/demo/SceneHostLayout.kt:97`。
-
-因此，同一阶段发生多次状态变化时，可以只等待一次显示帧：
-
-```text
-修改文本 + 修改颜色 + 修改布局 + 请求导航
-  → 合并为下一次 VSync 的一次画面更新
-```
-
-### 6.3 下一帧如何进入 render
-
-VSync 到来后：
-
-```text
-Choreographer.frameCallback
-  → NativeBridge.nativePrepareFrame()
-  → JNI nativePrepareFrame()
-  → Application.render()
-```
-
-`render()` 负责推进动画、提交剩余导航、布局、生成 Canvas 命令和 Web 快照。真正执行 Android Canvas 绘制发生在之后的系统 `onDraw()` 中。
-
-所以触摸回调里不能直接完成屏幕绘制；它先更新状态，再等待系统提供绘制时机和 Android Canvas。
-
-## 7. 关键：applyPending 有两个触发入口
-
-当前 Application 在两个安全边界调用 `flushNavigation()`：
-
-```text
-输入边界：Application.dispatchPointer() 完成输入分发后
-帧边界：Application.render() 生成画面时
-```
-
-`flushNavigation()` 的实现：
-
-```cpp
-void Application::flushNavigation() {
-    if (!navigator_.hasPending()) return;
-    input_.cancel();
-    navigator_.applyPending();
-    syncInputRoot();
-}
-```
-
-见 `core/src/application.cpp:150`。
-
-它保证导航始终按相同顺序提交：
-
-```text
-取消旧输入
-  → 修改 Route 栈并执行生命周期
-  → 把输入根绑定到新的当前 Scene
-```
-
-## 8. 点击导航的实际完整时序
-
-### 8.1 T0：收到 Up，登记导航并请求绘制
-
-```text
-Application.dispatchPointer(Up)
-  → InputDispatcher.dispatch(Up)
-  → Button.onPointerEvent(Up)
-  → Button.onClick()
-  → Scene.navigateTo<DetailScene>()
-  → Navigator.requestPush()
-      ├─ pendingScene_ = DetailScene
-      ├─ pending_ = Push
-      └─ requestFrame()，注册 Android 下一帧
-```
-
-此时 Choreographer 的回调只是被安排，尚未执行。
-
-### 8.2 T1：输入回调退出，立即提交导航
-
-控制流逐层返回：
+因此普通按钮点击不需要等待 VSync 才改变 `activeScene()`：
 
 ```text
 onClick 返回
-  → Button.onPointerEvent 返回
-  → InputDispatcher.dispatch 返回
-  → 回到 Application.dispatchPointer
+  → dispatchPointer 尚未返回
+  → applyPending 已把 Detail Route 放入逻辑栈
+  → activeScene() == DetailScene
+  → Detail 入场转场正在进行
 ```
 
-随后立即执行：
+`navigateTo()` 本身返回时仍未入栈；整个 `dispatchPointer()` 返回时，逻辑导航已经确定。
 
-```cpp
-const bool handled = input_.dispatch(event);
-flushNavigation();
-syncInputRoot();
-```
+## 6. Push 的生命周期与转场状态
 
-见 `core/src/application.cpp:41`。
-
-所以一次普通按钮点击通常是：
+`Navigator::applyPending(timeSeconds)` 的 Push 开始顺序：
 
 ```text
-requestPush 保存意图
-  → requestFrame 请求后续绘制
-  → 输入回调返回
-  → dispatchPointer 立即 flushNavigation
-  → applyPending 立即切换 Route
-```
-
-不需要等 Choreographer 才改变 `activeScene()`。
-
-### 8.3 T2：applyPending 执行 push 生命周期
-
-`Navigator::applyPending()` 的 push 顺序：
-
-```text
-旧 HomeScene.onPause()
+HomeScene.onPause()
   → DetailScene.attachRuntime()
-  → 分配新 RouteId
+  → 分配 RouteId
   → DetailScene.onStart()
   → Detail Route 入栈
-  → DetailScene.onResume()
+  → 创建 Push Transition，记录 startTime 和 transitionGeneration
 ```
 
-见 `core/src/scene.cpp:46`。
-
-push 后：
+此时：
 
 ```text
 Route 栈：[Home Route, Detail Route]
 current：DetailScene
-HomeScene：保留在栈内，但暂停且不再接收输入
-DetailScene：开始接收输入和帧回调
+转场 outgoing：HomeScene
+转场 incoming：DetailScene
+输入：由 Application 统一拦截
+DetailScene.onResume()：尚未调用
 ```
 
-首页的计数等语义状态因此可以在返回时恢复。
+`DetailScene.onResume()` 在转场完成或被迫落定后调用，与“恢复可交互”语义一致。HomeScene 保留在栈内，其计数等页面状态不会因入场动画丢失。
 
-### 8.4 T3：下一个 VSync 绘制新页面
+## 7. Pop 的生命周期与延迟销毁
 
-之后 Android 帧回调到来：
-
-```text
-nativePrepareFrame()
-  → Application.render()
-  → flushNavigation()
-```
-
-这次通常已经没有 pending，所以不会重复导航。随后：
-
-```text
-DetailScene.onFrame()
-  → Detail 根 View measure/layout
-  → Detail 根 View draw(mainCanvas)
-  → 生成 Overlay 和 Web 快照
-  → 返回帧标志
-  → 系统 onDraw
-  → nativeRender()
-  → CanvasRenderer 执行命令
-```
-
-最终用户看到 DetailScene。
-
-## 9. 用一张图记住两条链路
-
-```text
-                         ┌──────────────────────────────┐
-                         │ Android Choreographer        │
-                         │ 已注册下一帧，但尚未执行      │
-                         └──────────────▲───────────────┘
-                                        │
-Button Up → onClick → requestPush ──────┴── requestFrame()
-                           │
-                           │ 保存 pendingScene / Pending::Push
-                           ▼
-                    onClick 逐层返回
-                           │
-                           ▼
-             Application.dispatchPointer()
-                           │
-                           ▼
-                   flushNavigation()
-                           │
-                           ▼
-                    applyPending()
-                           │
-                           ▼
-                  Detail Route 已入栈
-                           │
-                           ▼
-                 等待之前注册的 VSync
-                           │
-                           ▼
-                  Application.render()
-                           │
-                           ▼
-                    绘制 DetailScene
-```
-
-记忆重点：
-
-```text
-requestFrame 注册的是“以后的绘制”。
-dispatchPointer 末尾提交的是“现在的导航”。
-```
-
-## 10. 为什么 render 里仍然需要 flushNavigation
-
-导航来源不只有 Button。
-
-可能的发起者包括：
-
-- 动画结束后自动进入下一页。
-- `Scene::onFrame()` 根据页面状态请求返回。
-- 已投递到 UI 线程的数据结果触发导航。
-- 其他不经过 `dispatchPointer()` 的公共逻辑。
-
-这些路径只能依靠下一次 `render()` 提交 pending。
-
-`render()` 还在 `onFrame()` 前后各检查一次：
-
-```cpp
-flushNavigation();
-scene = navigator_.current();
-
-scene->onFrame(timeSeconds);
-
-flushNavigation();
-scene = navigator_.current();
-```
-
-第一次处理进入本帧前已经存在的意图；第二次处理 `onFrame()` 刚产生的意图。第二次提交后重新获取 `scene`，避免继续使用旧 Scene 的 root 布局和绘制。
-
-## 11. 为什么不直接在 onClick 内 applyPending
-
-直接在输入回调内修改 Route 栈，会把对象销毁嵌入尚未退出的调用栈：
-
-```text
-Application.dispatchPointer()
-  → InputDispatcher.dispatch()
-  → Button.onPointerEvent()
-  → Button.onClick()
-      → 销毁当前 Scene
-      → 当前 Button 和 ViewTree 同时被销毁
-```
-
-控制流随后仍要从 Button、InputDispatcher 和 Application 逐层返回，并执行必要清理。延迟到输入边界提交，可以把危险的生命周期操作集中到一个位置。
-
-统一提交还带来：
-
-1. **唯一导航写入者**：按钮、系统返回和动画导航都经过 Navigator。
-2. **固定生命周期顺序**：输入取消先于 Scene 停止和销毁。
-3. **避免容器重入**：生命周期中再次请求导航时，不在旧栈操作中途再次修改同一个 vector。
-4. **输入根一致**：提交后立即绑定新 Scene，旧页面事件不会写入新页面。
-5. **有界待处理状态**：pending 只有一个槽位，新意图覆盖旧意图，避免无限积压。
-
-`applyPending()` 会先取出当前 action 并清除 `pending_`，再执行生命周期。因此生命周期中产生的新请求不会被本次提交误清除。
-
-## 12. 返回导航复用同一模型
-
-点击 DetailScene 的“返回首页”：
-
-```text
-Button Up
-  → onClick
-  → Scene.navigateBack()
-  → Application.popScene()
-  → Navigator.requestPop()
-  → pending_ = Pop + requestFrame()
-  → 输入回调返回
-  → flushNavigation()
-  → applyPending()
-```
-
-pop 生命周期：
+Pop 开始顺序：
 
 ```text
 DetailScene.onPause()
-  → DetailScene.onStop()
-  → Detail Route 出栈并销毁
+  → Detail Route 从逻辑 routes_ 出栈
+  → Transition::removed 接管 Detail Route
+  → HomeScene 成为 current
+  → 创建 Pop Transition
+```
+
+转场期间 HomeScene 和 DetailScene 都有效，所以退场页面仍可绘制。此时不能提前销毁 DetailScene，也不能调用 HomeScene.onResume() 并恢复输入。
+
+Pop 完成顺序：
+
+```text
+DetailScene.onStop()
+  → 释放 removed，销毁 DetailScene 和 ViewTree
   → HomeScene.onResume()
-  → 输入根切回 HomeScene
-  → 下一帧重新绘制 HomeScene
+  → 恢复页面输入
 ```
 
-系统返回也由 Application 在明确边界执行相同的 pop 提交。栈底未消费返回时，才交给 Activity 执行系统默认行为。
+`Application::routeCount()` 在 Pop 开始时已经减少；它表示逻辑导航结果，不表示退场资源已经释放。
 
-## 13. Host 测试为什么没有 Android 也能工作
+## 8. 单时钟转场如何推进
 
-Host 测试通常不设置 `config.requestFrame`，因此：
+转场时长为 240ms。`Navigator::advanceTransition(timeSeconds)` 使用与输入、页内动画相同的宿主秒时钟：
 
-```cpp
-Application::requestFrame()
+```text
+线性时间 t = clamp((timeSeconds - startTime) / 0.24, 0, 1)
+视觉进度 progress = 1 - (1 - t)^3
 ```
 
-没有平台回调可执行。
+所有画面读取同一个 `progress`，不分别启动动画。
 
-测试仍然能够完成导航，因为：
+Push：
 
-- 点击测试经过 `dispatchPointer()`，末尾直接提交导航。
-- 返回测试经过 `handleBack()`，也会提交导航。
-- 测试手动调用 `render()`，帧入口还会检查 pending。
-
-现有测试在点击后立即检查：
-
-```cpp
-click(*application, homeDetail, time);
-CHECK(application->activeScene()->name() == "detail");
+```text
+Home：x = -viewportWidth × progress
+Detail：x = viewportWidth × (1 - progress)
 ```
 
-这对应输入边界立即提交导航的行为，见 `tests/test_application.cpp:129`。
+Pop 使用相反位移。两页全宽首尾相接，避免系统 Web 与另一页主 Canvas 在重叠区域产生交叉层级。
 
-Host 测试证明核心输入和导航状态机；Android 构建与设备验证负责证明 JNI、VSync、系统 onDraw 和真实点击链路。
+到达终点后，`finishTransition()` 统一完成生命周期。非有限时间戳会立即落定转场，避免动画永久停留。
 
-## 14. 常见理解偏差
+## 9. render 如何生成双 Scene 帧
 
-### “requestFrame 会调用 applyPending”
+`Application::render()` 的主要顺序：
 
-requestFrame 只通知平台安排帧。applyPending 由 flushNavigation 调用，flushNavigation 位于输入边界和帧边界。
+```text
+提交帧前 pending
+  → advanceTransition(timeSeconds)
+  → 获取逻辑目标 Scene
+  → 目标 Scene.onFrame(timeSeconds)
+  → 提交 onFrame 中新产生的 pending
+  → 重新获取 Scene 和 TransitionSnapshot
+  → 布局新旧 Scene
+  → 绘制主 Canvas、Overlay 并收集 Web 描述
+  → transitioning || scene.needsFrame() 决定是否继续请求帧
+```
 
-### “navigateTo 返回时新 Scene 已经入栈”
+转场只推进目标 Scene 的 `onFrame()`；离场 Scene 已 `onPause()`，保留当前画面状态。
 
-navigateTo 内部只完成 requestPush。按钮场景下，新 Scene 在 onClick 返回、dispatchPointer 调用 flushNavigation 后入栈。
+普通帧只绘制 current。转场帧按层级绘制两页：
 
-### “既然点击后立即提交导航，requestFrame 就多余”
+- Push：先旧页，后新页。
+- Pop：先目标页，后退场页。
 
-applyPending 只改变逻辑 Route，不会直接更新屏幕。requestFrame 确保新 Scene 随后完成布局、Canvas 命令生成和系统绘制。
+转场期间及转场结束后的第一帧强制完整生成主 Canvas，不能复用 Web 滚动优化前的命令缓冲区。
 
-### “下一帧 render 会再次 push 同一个 Scene”
+## 10. Canvas、Overlay 与 Web 使用同一进度
 
-第一次 applyPending 已取出并清除 pending。下一帧没有新意图时，flushNavigation 直接返回。
+View 的布局和命中坐标不随视觉动画改写。Canvas 使用成对命令：
 
-### “pendingScene 一创建就会收到输入”
+```text
+PushTranslation
+  → 一页的绘制命令
+PopTranslation
+```
 
-只有 applyPending 把它放入 Route 栈并成为 current 后，syncInputRoot 才会把输入根切换到它的 ViewTree。
+Android 在系统 Canvas 上执行 `save/translate/restore`，鸿蒙在 `CanvasRenderingContext2D` 上执行相同作用域操作。
 
-## 15. 推荐阅读顺序
+Overlay 使用相同平移。每个 Web 描述也会：
 
-按下面顺序跟代码，先忽略 WebView 和 Overlay：
+1. 写入所属 `routeId`。
+2. 平移 `bounds` 和 `clipBounds`。
+3. 与宿主视口重新求交。
+4. 在转场期间设置 `inputEnabled=false`，由 core 输入门控统一拦截，同时保持 `inputMode` 不变。
 
-1. `app/src/home_scene.cpp`：按钮 onClick 如何调用 navigateTo。
-2. `core/include/svk/scene.h`：SceneRuntime、navigateTo、Route 和 Navigator 接口。
-3. `core/src/scene.cpp`：requestPush 如何保存 pending，applyPending 如何修改栈。
-4. `core/src/input.cpp`：Up 如何结束输入会话并进入 Button。
-5. `core/src/view.cpp`：Button 如何触发 onClick。
-6. `core/src/application.cpp`：dispatchPointer、requestFrame、render、flushNavigation。
-7. `platform/android/app/src/main/cpp/android_bridge.cpp`：AndroidHost 如何转发 requestFrame 和 nativePrepareFrame。
-8. `platform/android/app/src/main/java/com/svkapp/demo/SceneHostLayout.kt`：Choreographer 如何驱动下一帧。
-9. `tests/test_application.cpp`：点击后立即检查导航和返回状态恢复。
+平台使用 `RouteId + ViewId` 作为系统 Web 实例键。这样新旧 Route 即使包含相同 ViewId，也不会复用错实例。文档高度回调同时携带 RouteId；Pop 完成的 Route 已不存在，后续回调会被 core 拒绝。
 
-## 16. 自测问题
+## 11. 输入、中断与连续导航
 
-能够不看图回答以下问题，就说明已经掌握主流程：
+### 转场中触摸
 
-1. requestPush 返回后，current Scene 为什么可能仍然是 HomeScene？
-2. 按钮点击后，applyPending 通常在哪个函数返回之前执行？
-3. requestFrame 在 Android 上为什么不会同步调用 render？
-4. 如果只在 render 中 flushNavigation，现有点击测试会发生什么变化？
-5. 如果只在 dispatchPointer 中 flushNavigation，onFrame 发起的导航会由谁提交？
-6. 为什么 applyPending 后必须 syncInputRoot？
-7. push 后 HomeScene 的本地计数为什么还能保留？
-8. pop 时为什么先取消输入，再销毁 DetailScene？
-9. 为什么下一帧 render 不会重复执行上一次 push？
-10. 导航完成与画面更新完成分别发生在哪个阶段？
+`dispatchPointer()` 和 `dispatchWebPointer()` 先按事件时间推进转场：
+
+- 已自然结束：完成生命周期后正常分发本次事件。
+- 仍在进行：取消当前输入会话并拦截页面输入，不点击任何移动中的按钮。
+
+### 转场中系统返回
+
+`handleBack()` 先调用 `finishTransition()` 落定当前转场，再按正常优先级处理目标 Scene 的返回状态和 Route Pop。
+
+因此“进入中返回”会先完成入场，再开始一次明确的 Pop，不叠加第二个时钟。
+
+### 前后台
+
+`Application::onPause()` 先落定转场，再暂停当前 Scene。Pop 页面会按同一路径停止和销毁，不因后台停留而泄漏。
+
+### 转场中产生新导航意图
+
+`applyPending()` 发现旧转场仍在运行时，先完成旧转场，再从 pending 槽位取出最新意图。任何时刻仍只有一个导航结果写入者和一个活跃转场。
+
+## 12. Android 与鸿蒙帧链路
+
+Android：
+
+```text
+Navigator.requestPush/requestPop
+  → Application.requestFrame
+  → JNI
+  → SceneHostLayout.requestFrame
+  → Choreographer.postFrameCallback
+  → nativePrepareFrame(timeSeconds)
+  → Application.render
+  → sceneView / Web / Overlay 同步
+  → 系统 onDraw 执行已保存的 Canvas 命令
+```
+
+鸿蒙：
+
+```text
+Application.requestFrame
+  → N-API FrameHost.requestFrame
+  → displaySync.start
+  → RuntimeHost.render(timeSeconds)
+  → Application.render
+  → Canvas / WebComponentHost / Overlay 同步
+```
+
+只要 `Navigator::transitioning()` 为 true，`render()` 就继续请求帧；转场结束且页面没有页内动画或惯性时，双端停止连续调度。
+
+## 13. 为什么仍保留 render 中的 flushNavigation
+
+导航来源不只有 Button：
+
+- `Scene::onFrame()` 在动画结束后请求导航。
+- 已投递到 UI 线程的数据结果触发导航。
+- 其他公共 C++ 逻辑直接调用 `pushScene()` / `popScene()`。
+
+这些路径不经过 `dispatchPointer()`，只能依靠下一次 `render()` 提交。`onFrame()` 后再次 flush，可以避免继续使用旧 Scene 的 root 布局和绘制。
+
+## 14. Host 验证与设备验证
+
+Host 测试不设置平台 `requestFrame` 回调，手动调用 `render()` 提供确定时间：
+
+- 输入边界后逻辑 Route 已改变。
+- 中间帧包含两页及预期平移。
+- 转场中点击不会改变 Route。
+- 进入中返回、前后台和非有限时间均能落定。
+- Pop 完成前旧 Route 可查找，完成后才 `onStop` 和销毁。
+- 双 Web Route 在转场中同时存在，身份与高度回调互不串页。
+
+见 `tests/test_application.cpp` 的转场与 Web Route identity 用例。
+
+Host 测试证明核心状态机；Android/鸿蒙构建证明桥接可编译。真实系统合成、移动中的 Web 层级、输入拦截和前后台仍需设备验证。
+
+## 15. 常见理解偏差
+
+### “activeScene 已改变，所以转场已经完成”
+
+`activeScene()` 在输入边界反映逻辑目标。`transitioning()` 和 `transitionProgress()` 才表示视觉事务是否仍在进行。
+
+### “requestFrame 会执行 applyPending”
+
+`requestFrame()` 只安排平台帧。`applyPending()` 由输入或帧边界的 `flushNavigation()` 调用。
+
+### “下一帧会再次 Push 同一个 Scene”
+
+pending 在第一次提交时已经取出并清除。后续帧只调用 `advanceTransition()` 推进已有事务。
+
+### “Pop 开始就应该销毁旧 Scene”
+
+逻辑 Route 在 Pop 开始时出栈，但旧 Scene 由 Transition 保留到退场结束，之后才能停止和销毁。
+
+### “Canvas 平移会改变 Button.frame”
+
+平移是独立的绘制命令。View 布局与命中保持逻辑坐标，转场期间输入由 Application 统一拦截。
+
+### “Web 只用 ViewId 就能保持身份”
+
+转场会同时存在两个 Route，必须使用 `RouteId + ViewId`，高度回调也必须携带 RouteId。
+
+## 16. 推荐阅读顺序
+
+1. `app/src/home_scene.cpp`：按钮如何调用 `navigateTo()`。
+2. `core/include/svk/scene.h`：Route、TransitionSnapshot 和 Navigator 契约。
+3. `core/src/scene.cpp`：pending、双 Scene 所有权和生命周期。
+4. `core/src/application.cpp`：输入门控、转场帧和双 Scene 绘制。
+5. `core/src/canvas.cpp`：平移命令。
+6. `platform/android/app/src/main/cpp/android_bridge.cpp`：Android 帧和 Web 桥接。
+7. `platform/harmony/entry/src/main/cpp/native_entry.cpp`：鸿蒙帧和 Web 桥接。
+8. `tests/test_application.cpp`：确定时间下的转场回归。
 
 ## 17. 最小记忆卡片
 
 ```text
-Down：固定输入目标。
-Up：结束输入会话，Button 触发 onClick。
-navigateTo / navigateBack：提交导航意图。
-pending：保存尚未提交的 push / pop。
-requestFrame：请求平台安排一次画面更新。
-dispatchPointer 末尾：输入回调退出后立即提交导航。
-render：提交其他来源的导航并生成新帧。
-flushNavigation：取消旧输入 → applyPending → 绑定新输入根。
-applyPending：真正修改 Route 栈并执行 Scene 生命周期。
-VSync + onDraw：把新 Scene 的绘制命令显示到屏幕。
+navigateTo / navigateBack：登记意图。
+applyPending：确定逻辑 Route 并开始唯一转场。
+activeScene：逻辑目标，不代表动画完成。
+Transition：保留双 Scene 和 Pop 所有权。
+advanceTransition：用宿主时钟生成唯一进度。
+render：同帧绘制 Canvas、Overlay 和 Web 几何。
+finishTransition：统一完成 onResume / onStop / 销毁。
+输入边界：可立即切换逻辑 Route。
+转场期间：统一拦截页面输入。
+Web 身份：RouteId + ViewId。
 ```

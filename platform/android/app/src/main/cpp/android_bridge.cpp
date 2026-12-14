@@ -37,7 +37,7 @@ struct AndroidHost {
         view = env->NewGlobalRef(hostView);
         jclass type = env->GetObjectClass(hostView);
         requestFrameMethod = env->GetMethodID(type, "requestFrame", "()V");
-        scrollWebMethod = env->GetMethodID(type, "syncWebScroll", "(JFF)V");
+        scrollWebMethod = env->GetMethodID(type, "syncWebScroll", "(JJFF)V");
         env->DeleteLocalRef(type);
         svk::AppConfig config;
         config.density = density;
@@ -87,18 +87,19 @@ struct AndroidHost {
         if (scrollOnly && scrollWebMethod != nullptr) {
             for (const auto& component : application->webComponents()) {
                 if (!component.visible()) continue;
-                env->CallVoidMethod(view, scrollWebMethod, static_cast<jlong>(component.viewId),
+                env->CallVoidMethod(view, scrollWebMethod, static_cast<jlong>(component.routeId),
+                                    static_cast<jlong>(component.viewId),
                                     component.renderBounds().y, component.nativeScrollY());
                 if (env->ExceptionCheck()) return;
             }
             return;
         }
         jclass type = env->GetObjectClass(view);
-        jmethodID begin = env->GetMethodID(type, "beginWebFrame", "(J)V");
-        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JFFFFFFFFLjava/lang/String;FILjava/lang/String;I)V");
+        jmethodID begin = env->GetMethodID(type, "beginWebFrame", "()V");
+        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JJFFFFFFFFLjava/lang/String;FILjava/lang/String;IZ)V");
         jmethodID end = env->GetMethodID(type, "endWebFrame", "()V");
         if (begin != nullptr && sync != nullptr && end != nullptr && !env->ExceptionCheck()) {
-            env->CallVoidMethod(view, begin, static_cast<jlong>(application->currentRouteId()));
+            env->CallVoidMethod(view, begin);
             for (const auto& component : application->webComponents()) {
                 if (env->ExceptionCheck()) break;
                 const auto bounds = component.renderBounds();
@@ -111,11 +112,13 @@ struct AndroidHost {
                     env->DeleteLocalRef(html);
                     break;
                 }
-                env->CallVoidMethod(view, sync, static_cast<jlong>(component.viewId),
+                env->CallVoidMethod(view, sync, static_cast<jlong>(component.routeId),
+                                    static_cast<jlong>(component.viewId),
                                     bounds.x, bounds.y, bounds.width, bounds.height,
                                     clip.left(), clip.top(), clip.right(), clip.bottom(),
                                     html, component.nativeScrollY(), static_cast<jint>(component.background), url,
-                                    static_cast<jint>(component.inputMode));
+                                    static_cast<jint>(component.inputMode),
+                                    static_cast<jboolean>(component.inputEnabled));
                 env->DeleteLocalRef(url);
                 env->DeleteLocalRef(html);
             }
@@ -142,6 +145,10 @@ public:
         pushClip_ = method("pushClip", "(FFFF)V");
         if (env_->ExceptionCheck()) return;
         popClip_ = method("popClip", "()V");
+        if (env_->ExceptionCheck()) return;
+        pushTranslation_ = method("pushTranslation", "(FF)V");
+        if (env_->ExceptionCheck()) return;
+        popTranslation_ = method("popTranslation", "()V");
     }
 
     ~RendererBridge() {
@@ -150,7 +157,8 @@ public:
 
     bool valid() const {
         return drawRect_ != nullptr && drawText_ != nullptr && drawLine_ != nullptr &&
-               pushClip_ != nullptr && popClip_ != nullptr;
+               pushClip_ != nullptr && popClip_ != nullptr &&
+               pushTranslation_ != nullptr && popTranslation_ != nullptr;
     }
 
     void operator()(const svk::DrawRect& command) const {
@@ -183,6 +191,14 @@ public:
         env_->CallVoidMethod(renderer_, popClip_);
     }
 
+    void operator()(const svk::PushTranslation& command) const {
+        env_->CallVoidMethod(renderer_, pushTranslation_, command.x, command.y);
+    }
+
+    void operator()(const svk::PopTranslation&) const {
+        env_->CallVoidMethod(renderer_, popTranslation_);
+    }
+
 private:
     jmethodID method(const char* name, const char* signature) {
         return env_->GetMethodID(type_, name, signature);
@@ -196,6 +212,8 @@ private:
     jmethodID drawLine_ = nullptr;
     jmethodID pushClip_ = nullptr;
     jmethodID popClip_ = nullptr;
+    jmethodID pushTranslation_ = nullptr;
+    jmethodID popTranslation_ = nullptr;
 };
 
 bool drawCanvas(JNIEnv* env, jobject renderer, const svk::Canvas& canvas) {
@@ -283,10 +301,10 @@ Java_com_svkapp_demo_NativeBridge_nativeWebInputScript(JNIEnv* env, jclass) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_svkapp_demo_NativeBridge_nativeSetWebDocumentHeight(
-    JNIEnv*, jclass, jlong pointer, jlong viewId, jfloat height) {
+    JNIEnv*, jclass, jlong pointer, jlong routeId, jlong viewId, jfloat height) {
     auto* value = host(pointer);
     return value != nullptr && value->application->setWebDocumentHeight(
-        static_cast<svk::ViewId>(viewId), height) ? JNI_TRUE : JNI_FALSE;
+        static_cast<svk::RouteId>(routeId), static_cast<svk::ViewId>(viewId), height) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

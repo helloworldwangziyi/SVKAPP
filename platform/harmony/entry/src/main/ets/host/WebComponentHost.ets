@@ -16,6 +16,7 @@ class WebInteraction {
 
 // 来自同一 C++ 帧的物理像素坐标。left/top 已包含文档平移，clip 仍是视口坐标。
 export interface WebComponentState {
+  routeId: number;
   viewId: number;
   left: number;
   top: number;
@@ -28,6 +29,7 @@ export interface WebComponentState {
   visible: boolean;
   fitContent: boolean;
   inputMode: WebInputMode;
+  inputEnabled: boolean;
   scrollY: number;
   background: number;
   html: string;
@@ -69,7 +71,7 @@ class WebBridge {
 @Component
 export struct WebComponentHost {
   @ObjectLink @Watch('updateWebContent') entry: WebComponentEntry;
-  onDocumentHeight: (viewId: number, height: number) => void = () => {};
+  onDocumentHeight: (routeId: number, viewId: number, height: number) => void = () => {};
   private controller: webview.WebviewController = new webview.WebviewController();
   private bridge: WebBridge = new WebBridge();
   private attached: boolean = false;
@@ -148,7 +150,7 @@ export struct WebComponentHost {
         this.applyScrollY(this.entry.interaction.scrollY);
       }
       this.reportedHeight = height;
-      this.onDocumentHeight(this.entry.state.viewId, height);
+      this.onDocumentHeight(this.entry.state.routeId, this.entry.state.viewId, height);
     } catch (error) {
       console.error(`SVKApp Web height failed: ${JSON.stringify(error)}`);
     }

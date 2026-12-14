@@ -90,7 +90,7 @@ platform/harmony/            ArkTS 宿主、N-API、PX Canvas 后端、Web 组�
 tests/                       共享核心与页面行为回归
 ```
 
-A 页按钮通过 `navigateTo<DetailScene>(density)`、`navigateTo<LinkedScene>(density)` 提交导航，C 页菜单第一项通过 `navigateTo<DualWebScene>(density)` 进入 D；B/C/D 通过 `navigateBack()` 返回，Route 栈仍由 core 的 Navigator 唯一持有。
+A 页按钮通过 `navigateTo<DetailScene>(density)`、`navigateTo<LinkedScene>(density)` 提交导航，C 页菜单第一项通过 `navigateTo<DualWebScene>(density)` 进入 D；B/C/D 通过 `navigateBack()` 返回，Route 栈仍由 core 的 Navigator 唯一持有。Push/Pop 使用 core 单时钟驱动的 240ms 全宽滑动转场，Canvas、Overlay 和系统 Web 共用同一进度，转场结束后恢复目标页面输入。
 
 ## 项目名称与位置
 
@@ -100,4 +100,4 @@ A 页按钮通过 `navigateTo<DetailScene>(density)`、`navigateTo<LinkedScene>(
 
 ## 下一步
 
-下一步在 Android 真机复核 Overlay 与 D 页双 Web，并验证双端尺寸变化和更多生命周期场景；多物理 Surface、自绘 Vulkan 和第三平台分别评审，不由当前软件后端推导为已支持。
+下一步在双端补充转场中前后台、尺寸变化、系统返回和连续 20 次导航的设备回归；多物理 Surface、自绘 Vulkan 和第三平台分别评审，不由当前软件后端推导为已支持。

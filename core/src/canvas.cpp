@@ -31,4 +31,12 @@ void Canvas::popClip() {
     commands_.push_back(PopClip{});
 }
 
+void Canvas::pushTranslation(float x, float y) {
+    commands_.push_back(PushTranslation{x, y});
+}
+
+void Canvas::popTranslation() {
+    commands_.push_back(PopTranslation{});
+}
+
 } // namespace svk

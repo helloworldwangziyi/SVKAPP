@@ -83,4 +83,16 @@ class CanvasRenderer {
     fun popClip() {
         canvas?.restore()
     }
+
+    @JvmName("pushTranslation")
+    fun pushTranslation(x: Float, y: Float) {
+        val target = canvas ?: return
+        target.save()
+        target.translate(x, y)
+    }
+
+    @JvmName("popTranslation")
+    fun popTranslation() {
+        canvas?.restore()
+    }
 }

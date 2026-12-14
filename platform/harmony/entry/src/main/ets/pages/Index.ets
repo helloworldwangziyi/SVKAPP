@@ -18,10 +18,9 @@ struct Index {
   };
   private frameHost: FrameHost = new FrameHost(
     () => this.requestFrame(),
-    (routeId: number, states: WebComponentState[]) => this.syncWebComponents(routeId, states),
+    (states: WebComponentState[]) => this.syncWebComponents(states),
   );
-  private webRouteId: number = 0;
-  private webEntries: Map<number, WebComponentEntry> = new Map();
+  private webEntries: Map<string, WebComponentEntry> = new Map();
   private frameScheduled: boolean = false;
   private areaWidth: number = 0;
   private areaHeight: number = 0;
@@ -82,18 +81,15 @@ struct Index {
     return runtimeHost.render(this.renderer, this.overlayRenderer, Date.now() / 1000.0);
   }
 
-  private syncWebComponents(routeId: number, states: WebComponentState[]): void {
-    if (this.webRouteId !== routeId) {
-      this.webEntries.clear();
-      this.webRouteId = routeId;
-    }
+  private syncWebComponents(states: WebComponentState[]): void {
     const next: WebComponentEntry[] = [];
-    const entries: Map<number, WebComponentEntry> = new Map();
+    const entries: Map<string, WebComponentEntry> = new Map();
     for (const state of states) {
-      let entry = this.webEntries.get(state.viewId);
+      const key = `${state.routeId}:${state.viewId}`;
+      let entry = this.webEntries.get(key);
       if (entry === undefined) {
         if (!state.visible) continue;
-        entry = new WebComponentEntry(routeId, state);
+        entry = new WebComponentEntry(state.routeId, state);
       } else {
         const scrollChanged = entry.interaction.scrollY !== state.scrollY;
         entry.interaction.scrollY = state.scrollY;
@@ -103,7 +99,7 @@ struct Index {
           entry.state = state;
         }
       }
-      entries.set(state.viewId, entry);
+      entries.set(key, entry);
       next.push(entry);
     }
     this.webEntries = entries;
@@ -114,12 +110,13 @@ struct Index {
   }
 
   private sameWebFrame(current: WebComponentState, next: WebComponentState): boolean {
-    return current.left === next.left && current.top === next.top &&
+    return current.routeId === next.routeId && current.left === next.left && current.top === next.top &&
       current.width === next.width && current.height === next.height &&
       current.clipLeft === next.clipLeft && current.clipTop === next.clipTop &&
       current.clipRight === next.clipRight && current.clipBottom === next.clipBottom &&
       current.visible === next.visible && current.fitContent === next.fitContent &&
-      current.inputMode === next.inputMode && current.background === next.background &&
+      current.inputMode === next.inputMode && current.inputEnabled === next.inputEnabled &&
+      current.background === next.background &&
       current.html === next.html && current.url === next.url;
   }
 
@@ -140,7 +137,9 @@ struct Index {
     if (this.activePointer >= 0 || event.changedTouches.length === 0) return HitTestMode.Block;
     const touch = event.changedTouches[0];
     const entry = this.findWebEntry(vp2px(touch.x), vp2px(touch.y));
-    if (entry === null || entry.state.inputMode === WebInputMode.Scene) return HitTestMode.Block;
+    if (entry === null || !entry.state.inputEnabled || entry.state.inputMode === WebInputMode.Scene) {
+      return HitTestMode.Block;
+    }
     // 固定的全屏层与 Web 同时收到候选序列。移动中的 Web 局部坐标不能用于计算拖动。
     return entry.state.inputMode === WebInputMode.Coordinated ? HitTestMode.Transparent : HitTestMode.None;
   }
@@ -155,7 +154,8 @@ struct Index {
       // 输入用原始采样间隔计算速度，只在 Down 对齐动画帧使用的秒时钟。
       this.touchEpoch = Date.now() / 1000 - sampleTime;
       const entry = this.findWebEntry(vp2px(touch.x), vp2px(touch.y));
-      this.webTouch = entry?.state.inputMode === WebInputMode.Coordinated ? entry : null;
+      this.webTouch = entry !== null && entry.state.inputEnabled &&
+        entry.state.inputMode === WebInputMode.Coordinated ? entry : null;
       if (this.webTouch !== null) this.webTouch.interaction.hit = WebHit.Unknown;
     }
     if (this.activePointer < 0) return;
@@ -202,7 +202,8 @@ struct Index {
       ForEach(this.webComponents, (entry: WebComponentEntry) => {
         WebComponentHost({
           entry: entry,
-          onDocumentHeight: (viewId: number, height: number) => runtimeHost.setWebDocumentHeight(viewId, height),
+          onDocumentHeight: (routeId: number, viewId: number, height: number) =>
+            runtimeHost.setWebDocumentHeight(routeId, viewId, height),
         })
       }, (entry: WebComponentEntry) => entry.key)
 

@@ -90,6 +90,7 @@ struct NapiHost {
             const auto& clip = component.clipBounds;
             napi_value state = nullptr;
             napi_create_object(env, &state);
+            napi_set_named_property(env, state, "routeId", numberValue(env, component.routeId));
             napi_set_named_property(env, state, "viewId", numberValue(env, component.viewId));
             napi_set_named_property(env, state, "left", numberValue(env, bounds.x));
             napi_set_named_property(env, state, "top", numberValue(env, bounds.y));
@@ -104,6 +105,7 @@ struct NapiHost {
             napi_set_named_property(env, state, "scrollY", numberValue(env, component.nativeScrollY()));
             napi_set_named_property(env, state, "background", numberValue(env, component.background));
             napi_set_named_property(env, state, "inputMode", numberValue(env, static_cast<int>(component.inputMode)));
+            napi_set_named_property(env, state, "inputEnabled", boolValue(env, component.inputEnabled));
             napi_value html = nullptr;
             napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
             napi_set_named_property(env, state, "html", html);
@@ -114,8 +116,8 @@ struct NapiHost {
         }
 
         napi_get_named_property(env, host, "syncWebViews", &callback);
-        napi_value args[] = {numberValue(env, application->currentRouteId()), states};
-        const napi_status status = napi_call_function(env, host, callback, 2, args, &result);
+        napi_value args[] = {states};
+        const napi_status status = napi_call_function(env, host, callback, 1, args, &result);
         if (status != napi_ok) {
             OH_LOG_Print(LOG_APP, LOG_ERROR, kLogDomain, kLogTag,
                          "syncWebViews failed: %{public}d", static_cast<int>(status));
@@ -195,6 +197,14 @@ public:
 
     void operator()(const svk::PopClip&) {
         call("popClip", {});
+    }
+
+    void operator()(const svk::PushTranslation& command) {
+        call("pushTranslation", {numberValue(env_, command.x), numberValue(env_, command.y)});
+    }
+
+    void operator()(const svk::PopTranslation&) {
+        call("popTranslation", {});
     }
 
 private:
@@ -279,15 +289,16 @@ napi_value Touch(napi_env env, napi_callback_info info) {
 }
 
 napi_value SetWebDocumentHeight(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value args[3] = {};
+    size_t argc = 4;
+    napi_value args[4] = {};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    if (argc != 3) return boolValue(env, false);
+    if (argc != 4) return boolValue(env, false);
     auto* host = getHost(env, args[0]);
     if (host == nullptr || host->destroyed) return boolValue(env, false);
     return boolValue(env, host->application->setWebDocumentHeight(
-        static_cast<svk::ViewId>(number(env, args[1])),
-        static_cast<float>(number(env, args[2]))));
+        static_cast<svk::RouteId>(number(env, args[1])),
+        static_cast<svk::ViewId>(number(env, args[2])),
+        static_cast<float>(number(env, args[3]))));
 }
 
 napi_value HandleBack(napi_env env, napi_callback_info info) {

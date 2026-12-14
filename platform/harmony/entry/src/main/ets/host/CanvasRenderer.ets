@@ -77,4 +77,13 @@ export class CanvasRenderer {
   popClip(): void {
     this.context.restore();
   }
+
+  pushTranslation(x: number, y: number): void {
+    this.context.save();
+    this.context.translate(x, y);
+  }
+
+  popTranslation(): void {
+    this.context.restore();
+  }
 }
