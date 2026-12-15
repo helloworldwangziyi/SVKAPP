@@ -148,9 +148,11 @@ ViewTree 是一棵保留节点树，不是 Flutter 三棵树，也不是平台�
 
 通用组合能力由 `Column`、`Row` 和 `Stack` 提供；`Row` 与 `Column` 分别在水平、垂直方向支持 margin、spacing 和 weight 分配。App 共享的 `AppTopBar` 位于 app 控件层，不进入 core 的业务无关接口。
 
-`PagerModel` 负责选页、拖动起点、相邻页收束和分页动画；`ScrollModel` 负责内容/视口尺寸与偏移边界；`FlingModel` 负责指数衰减惯性。它们只保存平台无关状态，不拥有平台组件，也不自行请求帧。C 页继续拥有 EntryReveal、Header 与页内滚动的消费顺序及 Web 手势策略，避免把产品规则固化到通用模型。
+`ScrollView` 是通用纵向滚动容器，支持自绘内容平移与平台组件固定视口两种模式，并统一处理滚动边界、手势、惯性、滚动条和暂停后的偏移恢复。`ListView` 通过内部 `Column` 组合保留条目，首版不做条目回收或虚拟化。`PagerView` 统一处理分页几何、可见页绘制、横向手势和选页动画；底层 `ScrollModel`、`FlingModel`、`PagerModel` 仍只保存平台无关状态，不拥有平台组件。
 
-`DrawerView` 是 Scene 持有的通用 Overlay。App 只声明左右位置、宽度、顶部偏移、标题和菜单项；core 统一处理抽屉动画、遮罩、真实按钮命中、点击遮罩关闭、系统返回、输入优先级和帧需求。页面覆盖滚动区域或顶栏偏移属于界面配置，不在页面中重复实现抽屉手势。
+`InputDispatcher` 在 Move 时按祖先顺序询问手势拦截：纵向滚动由 `ScrollView` 接管，横向分页由 `PagerView` 接管；切换目标时先取消原子节点手势，再补发本次 Down，保证按钮点击与拖动不会同时生效。Scene 统一递归推进 ViewTree 的动画、帧需求和暂停，不需要页面逐项驱动容器。
+
+C 页继续拥有 EntryReveal、Header 与页内滚动的消费顺序及 Web 手势策略，避免把产品规则固化到通用容器。`DrawerView` 是 Scene 持有的通用 Overlay。App 只声明左右位置、宽度、顶部偏移、标题和菜单项；core 统一处理抽屉动画、遮罩、真实按钮命中、点击遮罩关闭、系统返回、输入优先级和帧需求。页面覆盖滚动区域或顶栏偏移属于界面配置，不在页面中重复实现抽屉手势。
 
 ### 4.2 自绘与平台组件
 

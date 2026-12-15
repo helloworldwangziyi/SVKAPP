@@ -88,6 +88,31 @@ void View::draw(Canvas& canvas) const {
     onDraw(canvas);
 }
 
+void ViewGroup::drawOverlay(Canvas& canvas) const {
+    if (!visible_ || frame_.empty()) return;
+    canvas.pushClip(frame_);
+    for (const auto& child : children_) child->drawOverlay(canvas);
+    canvas.popClip();
+}
+
+void ViewGroup::advanceFrame(double timeSeconds) {
+    View::advanceFrame(timeSeconds);
+    for (const auto& child : children_) child->advanceFrame(timeSeconds);
+}
+
+bool ViewGroup::needsFrame() const {
+    if (View::needsFrame()) return true;
+    for (const auto& child : children_) {
+        if (child->needsFrame()) return true;
+    }
+    return false;
+}
+
+void ViewGroup::cancelMotion() {
+    View::cancelMotion();
+    for (const auto& child : children_) child->cancelMotion();
+}
+
 View* View::hitTest(Point point) {
     if (!visible_ || !interactive_ || !frame_.contains(point)) return nullptr;
     return acceptsInput() ? this : nullptr;

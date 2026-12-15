@@ -4,8 +4,10 @@ add_library(svk_core STATIC
     src/drawer.cpp
     src/input.cpp
     src/pager.cpp
+    src/pager_view.cpp
     src/scene.cpp
     src/scroll.cpp
+    src/scroll_view.cpp
     src/view.cpp
     src/web_view.cpp
 )

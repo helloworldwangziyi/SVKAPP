@@ -33,6 +33,7 @@ public:
 
     // 返回 Scene 持有的根节点，引用在 Scene 析构后失效。
     virtual View& root() = 0;
+    const View& root() const { return const_cast<Scene*>(this)->root(); }
     // 首次入栈时调用 onStart；初始进入或入场转场完成、恢复可交互时调用 onResume。
     virtual void onStart() {}
     virtual void onResume() {}

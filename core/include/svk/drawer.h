@@ -27,15 +27,15 @@ public:
     // 已打开或正在开合时消费返回并启动关闭；完全关闭时返回 false。
     bool handleBack();
     void advance(double timeSeconds);
-    void cancelMotion();
-    bool needsFrame() const { return animating_; }
+    void cancelMotion() override;
+    bool needsFrame() const override { return animating_; }
     bool open() const { return target_ > 0.5F; }
     float progress() const { return progress_; }
 
     // Application 在所属 Scene 根布局后调用，sceneFrame 使用同一宿主坐标系。
     void layoutOverlay(const Rect& sceneFrame);
     // Scene 的 Overlay 绘制阶段调用，不操作平台资源。
-    void drawOverlay(Canvas& canvas) const;
+    void drawOverlay(Canvas& canvas) const override;
 
     View* hitTest(Point point) override;
     bool acceptsInput() const override { return true; }

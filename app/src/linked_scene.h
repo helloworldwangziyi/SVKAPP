@@ -18,14 +18,6 @@ public:
 
     // 返回借用引用，根 View 在 Scene 析构前始终有效。
     svk::View& root() override;
-    // 前台失活或离开此页时停止运动，保留选页和滚动位置。
-    void onPause() override;
-    // 每帧布局前更新动画，timeSeconds 使用与触摸事件相同的宿主时钟。
-    void onFrame(double timeSeconds) override;
-    // 只追加 C 页自己的 Web 滚动条；通用抽屉由 Scene 的 Overlay 管线绘制。
-    void drawOverlay(svk::Canvas& canvas) const override;
-    // 有动画或惯性待推进时返回 true，供宿主判断是否继续调度。
-    bool needsFrame() const override;
     // 当前选中的目标页，从 0 开始计数。
     int selectedPage() const;
     // 画面所在页的位置，横拖和动画期间可以是小数。

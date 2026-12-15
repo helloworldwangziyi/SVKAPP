@@ -4,7 +4,9 @@
 #include "svkapp/create_application.h"
 #include "svk/drawer.h"
 #include "svk/pager.h"
+#include "svk/pager_view.h"
 #include "svk/scroll.h"
+#include "svk/scroll_view.h"
 #include "svk/web_view.h"
 
 #include <cmath>
@@ -258,6 +260,84 @@ void testScrollAndFlingModels() {
     fling.advance(1.10, 5.0F, 20.0F, [](float) { return false; });
     CHECK(!fling.active());
     CHECK_NEAR(fling.velocity(), 0.0F, 0.001F);
+}
+
+void testScrollAndListViews() {
+    svk::ListView list(1, 2, 1.0F);
+    list.layoutParams().width = svk::Dimension::matchParent();
+    list.layoutParams().height = svk::Dimension::matchParent();
+    list.setSpacing(10.0F);
+    for (int index = 0; index < 4; ++index) {
+        auto item = std::make_unique<svk::View>(static_cast<svk::ViewId>(10 + index));
+        item->layoutParams().width = svk::Dimension::matchParent();
+        item->layoutParams().height = svk::Dimension::fixed(100.0F);
+        list.addItem(std::move(item));
+    }
+    list.measure(svk::Constraints::tight(svk::Size{200.0F, 300.0F}));
+    list.layout(svk::Rect{0.0F, 0.0F, 200.0F, 300.0F});
+    CHECK_NEAR(list.contentExtent(), 430.0F, 0.001F);
+    CHECK_NEAR(list.maxOffset(), 130.0F, 0.001F);
+    CHECK_NEAR(list.scrollContentBy(50.0F), 50.0F, 0.001F);
+    list.layout(list.frame());
+    CHECK_NEAR(list.findView(2)->frame().y, -50.0F, 0.001F);
+
+    list.cancelMotion();
+    list.setContentExtent(300.0F);
+    CHECK_NEAR(list.offset(), 0.0F, 0.001F);
+    list.setContentExtent(430.0F);
+    CHECK_NEAR(list.offset(), 50.0F, 0.001F);
+    list.scrollBy(20.0F);
+    list.setContentExtent(300.0F);
+    list.setContentExtent(430.0F);
+    CHECK_NEAR(list.offset(), 0.0F, 0.001F);
+}
+
+void testPagerViewAndGestureInterception() {
+    svk::PagerView pager(100, 2);
+    pager.layoutParams().width = svk::Dimension::matchParent();
+    pager.layoutParams().height = svk::Dimension::matchParent();
+    std::array<svk::ScrollView*, 2> pages{};
+    std::array<int, 2> clicks{};
+    for (int index = 0; index < 2; ++index) {
+        auto button = std::make_unique<svk::Button>(
+            static_cast<svk::ViewId>(110 + index), index == 0 ? "zero" : "one", 16.0F);
+        button->layoutParams().width = svk::Dimension::fixed(100.0F);
+        button->layoutParams().height = svk::Dimension::fixed(500.0F);
+        button->setOnClick([&clicks, index] { ++clicks[index]; });
+        auto page = std::make_unique<svk::ScrollView>(
+            static_cast<svk::ViewId>(120 + index), 1.0F, std::move(button));
+        page->layoutParams().height = svk::Dimension::matchParent();
+        pages[index] = page.get();
+        pager.addPage(std::move(page));
+    }
+    pager.measure(svk::Constraints::tight(svk::Size{300.0F, 400.0F}));
+    pager.layout(svk::Rect{0.0F, 0.0F, 300.0F, 400.0F});
+    svk::InputDispatcher input(1.0F);
+    input.setRoot(&pager);
+    input.dispatch({PointerAction::Down, 0, {250.0F, 50.0F}, 0.0});
+    input.dispatch({PointerAction::Move, 0, {50.0F, 50.0F}, 0.5});
+    CHECK(input.target() == &pager);
+    CHECK(pager.progress() > 0.6F);
+    input.dispatch({PointerAction::Up, 0, {50.0F, 50.0F}, 0.6});
+    CHECK(pager.selectedPage() == 1);
+    CHECK(pager.needsFrame());
+    pager.advanceFrame(1.0);
+    pager.layout(pager.frame());
+    CHECK_NEAR(pager.progress(), 1.0F, 0.001F);
+    CHECK_NEAR(pages[1]->frame().x, 0.0F, 0.001F);
+
+    input.dispatch({PointerAction::Down, 0, {50.0F, 200.0F}, 2.0});
+    input.dispatch({PointerAction::Move, 0, {50.0F, 100.0F}, 2.05});
+    CHECK(input.target() == pages[1]);
+    CHECK_NEAR(pages[1]->offset(), 100.0F, 0.001F);
+    input.dispatch({PointerAction::Up, 0, {50.0F, 100.0F}, 2.20});
+    CHECK(clicks[0] == 0 && clicks[1] == 0);
+
+    Canvas canvas;
+    pager.draw(canvas);
+    CHECK(findText(canvas, "zero") == nullptr);
+    CHECK(findText(canvas, "one") != nullptr);
+    input.cancel();
 }
 
 void testDrawerView() {
@@ -613,6 +693,24 @@ void testLinkedPagingScrollAndDrawer() {
     CHECK_NEAR(application->findView(svkapp::demo_ids::linkedTabBase)->frame().x, 5.0F, 0.001F);
     CHECK(application->handleBack());
     CHECK(application->activeScene()->name() == "home");
+}
+
+void testLinkedNativeListUsesScrollView() {
+    auto application = makeApplication();
+    Canvas canvas;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+    revealLinked(*application, 1.20);
+    const auto* firstCard = application->findView(3300);
+    CHECK(firstCard != nullptr);
+    const float initialY = firstCard->frame().y;
+    pointer(*application, PointerAction::Down, 200.0F, 700.0F, 2.0);
+    pointer(*application, PointerAction::Move, 200.0F, 600.0F, 2.05);
+    application->render(canvas, 2.05);
+    CHECK_NEAR(firstCard->frame().y, initialY - 100.0F, 0.001F);
+    pointer(*application, PointerAction::Up, 200.0F, 600.0F, 2.20);
+    application->render(canvas, 2.20);
+    CHECK_NEAR(firstCard->frame().y, initialY - 100.0F, 0.001F);
 }
 
 void testHorizontalPagingDoesNotSkip() {
@@ -1201,6 +1299,8 @@ int main() {
         {"Row layout", testRowLayout},
         {"Pager model", testPagerModel},
         {"Scroll and fling models", testScrollAndFlingModels},
+        {"Scroll and List views", testScrollAndListViews},
+        {"Pager view and gesture interception", testPagerViewAndGestureInterception},
         {"Drawer view", testDrawerView},
         {"Drawer frame requests", testDrawerFrameRequests},
         {"Button cancel and multi pointer", testButtonCancelAndMultiPointer},
@@ -1208,6 +1308,7 @@ int main() {
         {"Transition frames and input gate", testTransitionFramesAndInputGate},
         {"Transition lifecycle and interruption", testTransitionLifecycleAndInterruption},
         {"Linked paging scroll and drawer", testLinkedPagingScrollAndDrawer},
+        {"Linked native List uses ScrollView", testLinkedNativeListUsesScrollView},
         {"Horizontal paging does not skip", testHorizontalPagingDoesNotSkip},
         {"Web source switching", testWebSourceSwitching},
         {"Web component visibility", testWebComponentVisibility},

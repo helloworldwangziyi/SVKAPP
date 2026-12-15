@@ -68,6 +68,7 @@ private:
     float density_;
     DragGesture drag_;
     GestureOwner webOwner_ = GestureOwner::Web;
+    PointerEvent downEvent_;
     View* root_ = nullptr;
     View* overlay_ = nullptr;
     View* target_ = nullptr;

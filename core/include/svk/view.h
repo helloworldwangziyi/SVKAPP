@@ -39,6 +39,8 @@ public:
     View& operator=(const View&) = delete;
 
     ViewId id() const { return id_; }
+    // 返回布局父节点的借用指针；根节点为 nullptr，父节点销毁后随子树一起失效。
+    ViewGroup* parent() const { return parent_; }
     // 可直接修改参数，但修改后必须显式 requestLayout()，setter 不会自动感知这里的写入。
     LayoutParams& layoutParams() { return layoutParams_; }
     const LayoutParams& layoutParams() const { return layoutParams_; }
@@ -63,6 +65,14 @@ public:
     virtual void layout(const Rect& frame);
     // 只读取当前几何和状态并追加命令，不处理输入、导航或平台资源。
     virtual void draw(Canvas& canvas) const;
+    // 在主 Canvas 和平台组件之后追加节点 Overlay；ViewGroup 会同时应用祖先裁剪。
+    virtual void drawOverlay(Canvas&) const {}
+    // Scene 在布局前统一推进节点动画；ViewGroup 先推进自身再按子节点顺序递归。
+    virtual void advanceFrame(double) {}
+    // 返回自身或后代是否有待推进动画，供 Scene 合并帧需求。
+    virtual bool needsFrame() const { return false; }
+    // 页面暂停时结束运动和手势但保留语义偏移；ViewGroup 递归到全部后代。
+    virtual void cancelMotion() {}
     // point 与 frame 使用同一坐标系；返回本次 Down 的接收者，不建立输入会话。
     virtual View* hitTest(Point point);
     virtual bool acceptsInput() const { return false; }
@@ -108,7 +118,14 @@ public:
 
     Size measure(const Constraints& constraints) override;
     void draw(Canvas& canvas) const override;
+    void drawOverlay(Canvas& canvas) const override;
+    void advanceFrame(double timeSeconds) override;
+    bool needsFrame() const override;
+    void cancelMotion() override;
     View* hitTest(Point point) override;
+    // Down 通知只用于记录拦截上下文；Move 返回 true 后分发器把目标切换到本容器，
+    // 先向原目标发送 Cancel，再补发本次 Down 和当前 Move。
+    virtual bool onInterceptPointerEvent(const PointerEvent&) { return false; }
     View* findView(ViewId id) override;
     void collectWebComponents(std::vector<WebComponentDescriptor>& components,
                               const Rect& clip) const override;

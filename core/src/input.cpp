@@ -2,7 +2,20 @@
 
 #include "svk/view.h"
 
+#include <vector>
+
 namespace svk {
+namespace {
+
+std::vector<ViewGroup*> interceptionChain(View* target) {
+    std::vector<ViewGroup*> chain;
+    for (ViewGroup* parent = target->parent(); parent != nullptr; parent = parent->parent()) {
+        chain.push_back(parent);
+    }
+    return {chain.rbegin(), chain.rend()};
+}
+
+} // namespace
 
 void DragGesture::begin(Point origin, float density) {
     origin_ = origin;
@@ -49,8 +62,10 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
         if (target_ == nullptr && root_ != nullptr) target_ = root_->hitTest(event.position);
         if (target_ == nullptr) return false;
         pointerId_ = event.pointerId;
+        downEvent_ = event;
         drag_.begin(event.position, density_);
         ++gestureGeneration_;
+        for (ViewGroup* ancestor : interceptionChain(target_)) ancestor->onInterceptPointerEvent(event);
         if (!target_->onPointerEvent(event)) {
             target_ = nullptr;
             pointerId_ = -1;
@@ -81,6 +96,17 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
     }
     auto move = event;
     move.axis = drag_.move(event.position);
+    for (ViewGroup* ancestor : interceptionChain(target)) {
+        if (!ancestor->onInterceptPointerEvent(move)) continue;
+        target->onPointerEvent(PointerEvent{PointerAction::Cancel, pointerId_, event.position, event.timeSeconds});
+        target_ = ancestor;
+        if (!target_->onPointerEvent(downEvent_)) {
+            target_ = nullptr;
+            pointerId_ = -1;
+            return false;
+        }
+        return target_->onPointerEvent(move);
+    }
     return target->onPointerEvent(move);
 }
 

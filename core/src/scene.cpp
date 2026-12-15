@@ -13,15 +13,18 @@ Scene::~Scene() = default;
 
 void Scene::pause() {
     onPause();
+    root().cancelMotion();
     if (drawer_ != nullptr) drawer_->cancelMotion();
 }
 
 void Scene::advanceFrame(double timeSeconds) {
     onFrame(timeSeconds);
+    root().advanceFrame(timeSeconds);
     if (drawer_ != nullptr) drawer_->advance(timeSeconds);
 }
 
 void Scene::renderOverlay(Canvas& canvas) const {
+    root().drawOverlay(canvas);
     drawOverlay(canvas);
     if (drawer_ != nullptr) drawer_->drawOverlay(canvas);
 }
@@ -31,7 +34,7 @@ void Scene::clearOverlayDirty() {
 }
 
 bool Scene::needsAnyFrame() const {
-    return needsFrame() || (drawer_ != nullptr && drawer_->needsFrame());
+    return needsFrame() || root().needsFrame() || (drawer_ != nullptr && drawer_->needsFrame());
 }
 
 void Scene::setDrawer(std::unique_ptr<DrawerView> drawer) {
