@@ -1,5 +1,6 @@
 #pragma once
 
+#include "svk/drawer.h"
 #include "svk/view.h"
 
 #include <cstdint>
@@ -28,7 +29,7 @@ public:
 class Scene {
 public:
     explicit Scene(std::string name) : name_(std::move(name)) {}
-    virtual ~Scene() = default;
+    virtual ~Scene();
 
     // 返回 Scene 持有的根节点，引用在 Scene 析构后失效。
     virtual View& root() = 0;
@@ -40,15 +41,30 @@ public:
     virtual void onStop() {}
     // 仅当前页在布局和绘制前推进动画；可以标 dirty 或提交导航，但不能直接绘制平台资源。
     virtual void onFrame(double) {}
-    // 与 root 同帧在 UI 线程调用，只生成平台组件上方的透明 Overlay，不直接操作平台资源。
+    // 与 root 同帧在 UI 线程调用，只生成页面专属 Overlay，不直接操作平台资源。
     virtual void drawOverlay(Canvas&) const {}
-    // 动画或惯性尚未结束时返回 true；Application 据此请求连续帧。
+    // 页面自有动画或惯性尚未结束时返回 true，不包含通用 Overlay。
     virtual bool needsFrame() const { return false; }
-    // 返回 true 表示页面内部状态已消费返回，例如先关闭抽屉。
+    // 返回 true 表示页面专属状态已消费返回；通用 Overlay 由 Application 优先处理。
     virtual bool handleBack() { return false; }
 
     const std::string& name() const { return name_; }
     SceneRuntime* runtime() const { return runtime_; }
+
+    // App 只配置抽屉内容；core 接管其布局、输入、动画、返回和 Overlay 绘制。
+    // 设置后由 Scene 唯一持有，App 不再保存所有权或驱动其生命周期。
+    void setDrawer(std::unique_ptr<DrawerView> drawer);
+    DrawerView* drawer() const { return drawer_.get(); }
+    // 以下入口只由 Application/Navigator 调用，统一串起页面与通用 Overlay 的生命周期。
+    void pause();
+    void advanceFrame(double timeSeconds);
+    void renderOverlay(Canvas& canvas) const;
+    void clearOverlayDirty();
+    bool needsAnyFrame() const;
+    // Application 在 root 完成布局后调用，不能在 App 页面中手动调用。
+    void layoutOverlay();
+    // 查找根 ViewTree 和抽屉内的稳定 ViewId；返回借用指针，Scene 销毁后失效。
+    View* findView(ViewId id);
 
     // 仅在 Scene 已绑定 runtime 后由 UI 线程调用；结果由 Navigator 在导航边界统一提交。
     template<typename T, typename... Args>
@@ -67,6 +83,7 @@ private:
     void attachRuntime(SceneRuntime* runtime);
 
     std::string name_;
+    std::unique_ptr<DrawerView> drawer_;
     // 非拥有指针，由 Navigator 在入栈前绑定。
     SceneRuntime* runtime_ = nullptr;
 };

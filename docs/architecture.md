@@ -146,6 +146,12 @@ ViewTree 是一棵保留节点树，不是 Flutter 三棵树，也不是平台�
 
 导航父子、业务数据所有权和平台资源所有权不属于 ViewNode 的布局父子关系。
 
+通用组合能力由 `Column`、`Row` 和 `Stack` 提供；`Row` 与 `Column` 分别在水平、垂直方向支持 margin、spacing 和 weight 分配。App 共享的 `AppTopBar` 位于 app 控件层，不进入 core 的业务无关接口。
+
+`PagerModel` 负责选页、拖动起点、相邻页收束和分页动画；`ScrollModel` 负责内容/视口尺寸与偏移边界；`FlingModel` 负责指数衰减惯性。它们只保存平台无关状态，不拥有平台组件，也不自行请求帧。C 页继续拥有 EntryReveal、Header 与页内滚动的消费顺序及 Web 手势策略，避免把产品规则固化到通用模型。
+
+`DrawerView` 是 Scene 持有的通用 Overlay。App 只声明左右位置、宽度、顶部偏移、标题和菜单项；core 统一处理抽屉动画、遮罩、真实按钮命中、点击遮罩关闭、系统返回、输入优先级和帧需求。页面覆盖滚动区域或顶栏偏移属于界面配置，不在页面中重复实现抽屉手势。
+
 ### 4.2 自绘与平台组件
 
 普通 Container、Button、图形、文本和列表项默认是自绘 View：
@@ -312,6 +318,8 @@ Navigator 是导航结果的唯一写入者，至少提供 push、pop、replace 
 ```
 
 被遮挡 Route 不响应输入和返回。Overlay 的遮罩、层级、输入门控和资源所有权独立管理，不伪装成普通布局子节点。
+
+`InputDispatcher` 在新 Down 时先命中 Scene 的 Overlay，未命中再进入根 ViewTree，已建立的会话不重新命中。Application/Navigator 通过 `pause()`、`advanceFrame()`、`renderOverlay()` 和 `needsAnyFrame()` 统一串起页面与 Overlay 生命周期；App 不需要在页面回调中追加抽屉处理。系统返回先关闭可见抽屉，再处理页面返回状态和 Route pop。
 
 ### 9.3 转场路径
 

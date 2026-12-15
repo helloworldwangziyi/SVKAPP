@@ -241,6 +241,81 @@ void Column::layout(const Rect& frame) {
     }
 }
 
+void Row::setPadding(Insets padding) {
+    padding_ = padding;
+    requestLayout();
+}
+
+void Row::setSpacing(float spacing) {
+    spacing_ = spacing;
+    requestLayout();
+}
+
+Size Row::measure(const Constraints& constraints) {
+    const float contentMaxWidth = std::max(0.0F, constraints.maxWidth - padding_.horizontal());
+    const float contentMaxHeight = std::max(0.0F, constraints.maxHeight - padding_.vertical());
+    Size desired;
+    int visibleCount = 0;
+    for (const auto& child : children_) {
+        if (!child->visible()) continue;
+        const auto& params = child->layoutParams();
+        const Size size = child->measure(Constraints{
+            0.0F,
+            std::max(0.0F, contentMaxWidth - params.margin.horizontal()),
+            0.0F,
+            std::max(0.0F, contentMaxHeight - params.margin.vertical()),
+        });
+        if (params.weight <= 0.0F) desired.width += size.width + params.margin.horizontal();
+        desired.height = std::max(desired.height, size.height + params.margin.vertical());
+        ++visibleCount;
+    }
+    if (visibleCount > 1) desired.width += spacing_ * static_cast<float>(visibleCount - 1);
+    desired.width += padding_.horizontal();
+    desired.height += padding_.vertical();
+    measuredSize_ = Size{
+        resolve(layoutParams_.width, constraints.minWidth, constraints.maxWidth, desired.width),
+        resolve(layoutParams_.height, constraints.minHeight, constraints.maxHeight, desired.height),
+    };
+    return measuredSize_;
+}
+
+void Row::layout(const Rect& frame) {
+    View::layout(frame);
+    const float contentY = frame_.y + padding_.top;
+    const float contentWidth = std::max(0.0F, frame_.width - padding_.horizontal());
+    const float contentHeight = std::max(0.0F, frame_.height - padding_.vertical());
+    int visibleCount = 0;
+    float fixedWidth = 0.0F;
+    float totalWeight = 0.0F;
+    for (const auto& child : children_) {
+        if (!child->visible()) continue;
+        ++visibleCount;
+        const auto& params = child->layoutParams();
+        if (params.weight > 0.0F) {
+            totalWeight += params.weight;
+        } else {
+            fixedWidth += child->measuredSize().width + params.margin.horizontal();
+        }
+    }
+    const float spacing = visibleCount > 1 ? spacing_ * static_cast<float>(visibleCount - 1) : 0.0F;
+    const float weightedWidth = std::max(0.0F, contentWidth - fixedWidth - spacing);
+    float x = frame_.x + padding_.left;
+    for (const auto& child : children_) {
+        if (!child->visible()) continue;
+        const auto& params = child->layoutParams();
+        x += params.margin.left;
+        const float childWidth = params.weight > 0.0F && totalWeight > 0.0F
+            ? weightedWidth * params.weight / totalWeight
+            : child->measuredSize().width;
+        const float availableHeight = std::max(0.0F, contentHeight - params.margin.vertical());
+        const float childHeight = params.height.mode == SizeMode::MatchParent
+            ? availableHeight
+            : std::min(child->measuredSize().height, availableHeight);
+        child->layout(Rect{x, contentY + params.margin.top, childWidth, childHeight});
+        x += childWidth + params.margin.right + spacing_;
+    }
+}
+
 Size Stack::measure(const Constraints& constraints) {
     return ViewGroup::measure(constraints);
 }

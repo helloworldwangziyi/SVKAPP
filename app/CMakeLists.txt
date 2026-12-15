@@ -1,4 +1,5 @@
 add_library(svk_app STATIC
+    src/app_top_bar.cpp
     src/create_application.cpp
     src/home_scene.cpp
     src/detail_scene.cpp

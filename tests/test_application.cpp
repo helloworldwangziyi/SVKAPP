@@ -2,6 +2,9 @@
 #include "demo_urls.h"
 #include "linked_scene.h"
 #include "svkapp/create_application.h"
+#include "svk/drawer.h"
+#include "svk/pager.h"
+#include "svk/scroll.h"
 #include "svk/web_view.h"
 
 #include <cmath>
@@ -165,6 +168,168 @@ void testColumnLayout() {
     CHECK_NEAR(secondPointer->frame().y, 125.0F, 0.001F);
     CHECK_NEAR(secondPointer->frame().height, 355.0F, 0.001F);
     CHECK_NEAR(secondPointer->frame().width, 280.0F, 0.001F);
+}
+
+void testRowLayout() {
+    svk::Row root(1);
+    root.layoutParams().width = svk::Dimension::matchParent();
+    root.layoutParams().height = svk::Dimension::matchParent();
+    root.setPadding(svk::Insets{10.0F, 20.0F, 10.0F, 20.0F});
+    root.setSpacing(5.0F);
+    auto first = std::make_unique<svk::View>(2);
+    first->layoutParams().width = svk::Dimension::fixed(100.0F);
+    first->layoutParams().height = svk::Dimension::matchParent();
+    first->layoutParams().margin = svk::Insets{5.0F, 10.0F, 5.0F, 10.0F};
+    auto* firstPointer = first.get();
+    root.addChild(std::move(first));
+    auto second = std::make_unique<svk::View>(3);
+    second->layoutParams().height = svk::Dimension::matchParent();
+    second->layoutParams().weight = 1.0F;
+    auto* secondPointer = second.get();
+    root.addChild(std::move(second));
+    root.measure(svk::Constraints::tight(svk::Size{400.0F, 200.0F}));
+    root.layout(svk::Rect{0.0F, 0.0F, 400.0F, 200.0F});
+    CHECK_NEAR(firstPointer->frame().x, 15.0F, 0.001F);
+    CHECK_NEAR(firstPointer->frame().y, 30.0F, 0.001F);
+    CHECK_NEAR(firstPointer->frame().width, 100.0F, 0.001F);
+    CHECK_NEAR(firstPointer->frame().height, 140.0F, 0.001F);
+    CHECK_NEAR(secondPointer->frame().x, 125.0F, 0.001F);
+    CHECK_NEAR(secondPointer->frame().y, 20.0F, 0.001F);
+    CHECK_NEAR(secondPointer->frame().width, 265.0F, 0.001F);
+    CHECK_NEAR(secondPointer->frame().height, 160.0F, 0.001F);
+}
+
+void testPagerModel() {
+    svk::PagerModel pager(3);
+    pager.beginDrag();
+    pager.dragTo(2.8F);
+    pager.settleFromDrag(2.8F, 1.0);
+    CHECK(pager.selectedPage() == 1);
+    CHECK(pager.advance(1.09));
+    CHECK(pager.progress() > 1.0F && pager.progress() < 2.8F);
+    CHECK(pager.advance(1.18));
+    CHECK_NEAR(pager.progress(), 1.0F, 0.001F);
+    CHECK(!pager.animating());
+    CHECK(!pager.advance(1.19));
+
+    pager.beginDrag();
+    pager.dragTo(1.8F);
+    pager.settleFromDrag(1.95F, 2.0);
+    CHECK(pager.selectedPage() == 2);
+    pager.advance(2.18);
+    pager.beginDrag();
+    pager.dragTo(0.1F);
+    pager.settleFromDrag(0.0F, 3.0);
+    CHECK(pager.selectedPage() == 1);
+    pager.advance(3.18);
+    pager.animateTo(2, 4.0);
+    pager.finishImmediately();
+    CHECK(pager.selectedPage() == 2);
+    CHECK_NEAR(pager.progress(), 2.0F, 0.001F);
+    CHECK(!pager.animating());
+}
+
+void testScrollAndFlingModels() {
+    svk::ScrollModel scroll;
+    scroll.setExtents(1200.0F, 500.0F);
+    CHECK_NEAR(scroll.maxOffset(), 700.0F, 0.001F);
+    CHECK_NEAR(scroll.scrollBy(800.0F), 700.0F, 0.001F);
+    CHECK_NEAR(scroll.offset(), 700.0F, 0.001F);
+    CHECK_NEAR(scroll.scrollBy(-800.0F), -700.0F, 0.001F);
+    scroll.setOffset(300.0F);
+    scroll.setExtents(900.0F, 500.0F);
+    CHECK_NEAR(scroll.offset(), 300.0F, 0.001F);
+    scroll.setOffset(800.0F);
+    CHECK_NEAR(scroll.offset(), 400.0F, 0.001F);
+    scroll.setExtents(300.0F, 500.0F);
+    CHECK_NEAR(scroll.offset(), 0.0F, 0.001F);
+
+    svk::FlingModel fling;
+    float distance = 0.0F;
+    fling.start(1000.0F, 1.0);
+    fling.advance(1.05, 5.0F, 20.0F, [&distance](float delta) {
+        distance += delta;
+        return true;
+    });
+    const float factor = std::exp(-0.25F);
+    CHECK_NEAR(distance, 1000.0F * (1.0F - factor) / 5.0F, 0.001F);
+    CHECK_NEAR(fling.velocity(), 1000.0F * factor, 0.001F);
+    CHECK(fling.active());
+    fling.advance(1.10, 5.0F, 20.0F, [](float) { return false; });
+    CHECK(!fling.active());
+    CHECK_NEAR(fling.velocity(), 0.0F, 0.001F);
+}
+
+void testDrawerView() {
+    svk::DrawerView drawer(1, 1.0F, 2, "统一菜单");
+    drawer.setBodyTopOffset(60.0F);
+    int clicks = 0;
+    auto& item = drawer.addItem(3, "双 Web", [&clicks] { ++clicks; });
+    const svk::Rect sceneFrame{0.0F, 20.0F, 400.0F, 760.0F};
+    drawer.layoutOverlay(sceneFrame);
+    drawer.setOpen(true, 1.0);
+    drawer.advance(1.11);
+    CHECK(drawer.progress() > 0.0F && drawer.progress() < 1.0F);
+    CHECK(drawer.needsFrame());
+    drawer.advance(1.22);
+    drawer.layoutOverlay(sceneFrame);
+    CHECK_NEAR(drawer.progress(), 1.0F, 0.001F);
+    CHECK(!drawer.needsFrame());
+    CHECK_NEAR(drawer.frame().x, 264.0F, 0.001F);
+    CHECK_NEAR(drawer.frame().y, 80.0F, 0.001F);
+    CHECK_NEAR(drawer.frame().width, 136.0F, 0.001F);
+    CHECK_NEAR(drawer.frame().height, 700.0F, 0.001F);
+    CHECK_NEAR(item.frame().x, 280.0F, 0.001F);
+    CHECK_NEAR(item.frame().y, 162.0F, 0.001F);
+    CHECK_NEAR(item.frame().width, 104.0F, 0.001F);
+    CHECK_NEAR(item.frame().height, 46.0F, 0.001F);
+
+    const svk::Point itemCenter{item.frame().centerX(), item.frame().centerY()};
+    auto* itemTarget = drawer.hitTest(itemCenter);
+    CHECK(itemTarget == &item);
+    itemTarget->onPointerEvent(svk::PointerEvent{svk::PointerAction::Down, 0, itemCenter, 1.30});
+    itemTarget->onPointerEvent(svk::PointerEvent{svk::PointerAction::Up, 0, itemCenter, 1.34});
+    CHECK(clicks == 1);
+
+    const svk::Point outside{10.0F, 100.0F};
+    auto* maskTarget = drawer.hitTest(outside);
+    CHECK(maskTarget == &drawer);
+    maskTarget->onPointerEvent(svk::PointerEvent{svk::PointerAction::Down, 0, outside, 2.0});
+    maskTarget->onPointerEvent(svk::PointerEvent{svk::PointerAction::Up, 0, outside, 2.04});
+    drawer.advance(2.26);
+    CHECK_NEAR(drawer.progress(), 0.0F, 0.001F);
+
+    drawer.setOpen(true, 3.0);
+    drawer.advance(3.22);
+    CHECK(drawer.handleBack());
+    drawer.advance(3.44);
+    CHECK_NEAR(drawer.progress(), 0.0F, 0.001F);
+    CHECK(!drawer.handleBack());
+}
+
+void testDrawerFrameRequests() {
+    svk::AppConfig config;
+    config.density = 1.0F;
+    int requests = 0;
+    config.requestFrame = [&requests] { ++requests; };
+    auto application = svkapp::createApplication(std::move(config));
+    application->setViewport(400.0F, 800.0F, svk::Insets{0.0F, 20.0F, 0.0F, 20.0F});
+    Canvas canvas;
+    application->render(canvas, 0.0);
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+
+    click(*application, svkapp::demo_ids::linkedMenu, 2.0);
+    application->render(canvas, 2.30);
+    int before = requests;
+    click(*application, svkapp::demo_ids::linkedMenu, 3.0);
+    CHECK(requests > before);
+    application->render(canvas, 3.60);
+    before = requests;
+    click(*application, svkapp::demo_ids::linkedMenu, 4.0);
+    CHECK(requests > before);
+    application->render(canvas, 4.30);
+    CHECK(dynamic_cast<svkapp::LinkedScene*>(application->activeScene())->drawerProgress() > 0.99F);
 }
 
 void testButtonCancelAndMultiPointer() {
@@ -438,10 +603,14 @@ void testLinkedPagingScrollAndDrawer() {
     click(*application, svkapp::demo_ids::linkedMenu, 5.0);
     application->render(canvas, 5.30);
     CHECK_NEAR(linked->drawerProgress(), 1.0F, 0.001F);
+    const auto& linkedRoot = application->findView(svkapp::demo_ids::linkedRoot)->frame();
+    CHECK_NEAR(application->findView(svkapp::demo_ids::linkedTabBase)->frame().x,
+               5.0F - linkedRoot.width * 0.34F * 0.20F, 0.001F);
     CHECK(application->handleBack());
     CHECK(application->activeScene()->name() == "linked");
     application->render(canvas, 5.60);
     CHECK_NEAR(linked->drawerProgress(), 0.0F, 0.001F);
+    CHECK_NEAR(application->findView(svkapp::demo_ids::linkedTabBase)->frame().x, 5.0F, 0.001F);
     CHECK(application->handleBack());
     CHECK(application->activeScene()->name() == "home");
 }
@@ -1029,6 +1198,11 @@ void testLifecycleCancelsInput() {
 int main() {
     const std::vector<std::pair<std::string, std::function<void()>>> tests{
         {"Column layout", testColumnLayout},
+        {"Row layout", testRowLayout},
+        {"Pager model", testPagerModel},
+        {"Scroll and fling models", testScrollAndFlingModels},
+        {"Drawer view", testDrawerView},
+        {"Drawer frame requests", testDrawerFrameRequests},
         {"Button cancel and multi pointer", testButtonCancelAndMultiPointer},
         {"Navigation and state restore", testNavigationAndStateRestore},
         {"Transition frames and input gate", testTransitionFramesAndInputGate},

@@ -47,6 +47,9 @@ public:
 
     // 根节点变化会先取消旧会话。传入 nullptr 只清空输入入口，不取得 root 所有权。
     void setRoot(View* root);
+    // Overlay 与 root 同属一个 Scene，生命周期由 Scene 保证；新 Down 先命中 Overlay，再命中 root。
+    // 已建立的输入会话不重新命中，Overlay 变化会先取消旧会话。
+    void setOverlay(View* overlay);
     // 返回目标是否接收事件；第二根手指会取消当前会话，并封锁到该手指抬起。
     bool dispatch(const PointerEvent& event);
     // 联动 Web 用此入口提交完整序列。Pending 保留网页点击且暂不滚动 Scene；
@@ -66,6 +69,7 @@ private:
     DragGesture drag_;
     GestureOwner webOwner_ = GestureOwner::Web;
     View* root_ = nullptr;
+    View* overlay_ = nullptr;
     View* target_ = nullptr;
     int32_t pointerId_ = -1;
     int32_t rejectedPointerId_ = -1;

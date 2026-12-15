@@ -28,6 +28,12 @@ void InputDispatcher::setRoot(View* root) {
     root_ = root;
 }
 
+void InputDispatcher::setOverlay(View* overlay) {
+    if (overlay_ == overlay) return;
+    cancel();
+    overlay_ = overlay;
+}
+
 bool InputDispatcher::dispatch(const PointerEvent& event) {
     if (event.action == PointerAction::Down) {
         if (rejectedPointerId_ >= 0) return false;
@@ -37,9 +43,10 @@ bool InputDispatcher::dispatch(const PointerEvent& event) {
             rejectedPointerId_ = event.pointerId;
             return false;
         }
-        if (root_ == nullptr) return false;
+        if (root_ == nullptr && overlay_ == nullptr) return false;
         webOwner_ = GestureOwner::Web;
-        target_ = root_->hitTest(event.position);
+        target_ = overlay_ != nullptr ? overlay_->hitTest(event.position) : nullptr;
+        if (target_ == nullptr && root_ != nullptr) target_ = root_->hitTest(event.position);
         if (target_ == nullptr) return false;
         pointerId_ = event.pointerId;
         drag_.begin(event.position, density_);

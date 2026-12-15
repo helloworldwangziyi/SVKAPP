@@ -133,6 +133,21 @@ private:
     float spacing_ = 0.0F;
 };
 
+// 水平线性布局：先测量普通子节点，再将剩余宽度按 weight 分配；margin 和 spacing 只计算一次。
+class Row : public ViewGroup {
+public:
+    explicit Row(ViewId id) : ViewGroup(id) {}
+    void setPadding(Insets padding);
+    void setSpacing(float spacing);
+
+    Size measure(const Constraints& constraints) override;
+    void layout(const Rect& frame) override;
+
+private:
+    Insets padding_;
+    float spacing_ = 0.0F;
+};
+
 // 层叠布局：子节点默认居中，MatchParent 填满扣除 margin 后的区域；后添加者位于上层。
 class Stack : public ViewGroup {
 public:

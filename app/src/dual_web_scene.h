@@ -2,13 +2,13 @@
 
 #include "svk/scene.h"
 
-#include <memory>
+namespace svk {
+class WebView;
+}
 
 namespace svkapp {
 
-class DualWebView;
-
-// D 页独占根 View 和两个 Web 节点；创建、布局、输入和析构均在 UI 线程执行。
+// D 页通过共享顶栏、Column 和 Row 组合两个 Web 节点；所有对象均在 UI 线程使用。
 class DualWebScene final : public svk::Scene {
 public:
     explicit DualWebScene(float density);
@@ -18,7 +18,9 @@ public:
     svk::View& root() override;
 
 private:
-    std::unique_ptr<DualWebView> view_;
+    svk::Column root_;
+    svk::WebView* leftWeb_ = nullptr;
+    svk::WebView* rightWeb_ = nullptr;
 };
 
 } // namespace svkapp

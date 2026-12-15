@@ -1,5 +1,6 @@
 #include "svk/application.h"
 
+#include "svk/drawer.h"
 #include "svk/web_view.h"
 
 #include <algorithm>
@@ -61,7 +62,9 @@ bool Application::handleBack() {
     input_.cancel();
     flushNavigation(clockSeconds_);
     navigator_.finishTransition();
-    if (navigator_.current()->handleBack()) return true;
+    Scene* scene = navigator_.current();
+    if (scene->drawer() != nullptr && scene->drawer()->handleBack()) return true;
+    if (scene->handleBack()) return true;
     if (navigator_.size() <= 1) return false;
     navigator_.requestPop();
     flushNavigation(clockSeconds_);
@@ -80,7 +83,7 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
     if (scene == nullptr) return false;
 
     // 转场只推进目标 Scene；离场 Scene 已暂停并保留当前画面状态。
-    scene->onFrame(timeSeconds);
+    scene->advanceFrame(timeSeconds);
     flushNavigation(clockSeconds_);
     navigator_.advanceTransition(clockSeconds_);
     syncInputRoot();
@@ -143,14 +146,14 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
     renderedRoute_ = currentRouteId();
     renderedTransition_ = transition != std::nullopt;
     viewportDirty_ = false;
-    return !paused_ && (navigator_.transitioning() || scene->needsFrame());
+    return !paused_ && (navigator_.transitioning() || scene->needsAnyFrame());
 }
 
 void Application::onPause() {
     if (paused_) return;
     input_.cancel();
     navigator_.finishTransition();
-    if (navigator_.current() != nullptr) navigator_.current()->onPause();
+    if (navigator_.current() != nullptr) navigator_.current()->pause();
     paused_ = true;
 }
 
@@ -235,9 +238,11 @@ void Application::flushNavigation(double timeSeconds) {
 
 void Application::layoutScene(Scene& scene) {
     View& root = scene.root();
-    if (!viewportDirty_ && (root.dirtyFlags() & DirtyLayout) == 0U) return;
-    root.measure(Constraints::tight(Size{safeFrame_.width, safeFrame_.height}));
-    root.layout(safeFrame_);
+    if (viewportDirty_ || (root.dirtyFlags() & DirtyLayout) != 0U) {
+        root.measure(Constraints::tight(Size{safeFrame_.width, safeFrame_.height}));
+        root.layout(safeFrame_);
+    }
+    scene.layoutOverlay();
 }
 
 void Application::appendSceneFrame(Scene& scene, RouteId routeId, float translationX,
@@ -251,9 +256,10 @@ void Application::appendSceneFrame(Scene& scene, RouteId routeId, float translat
     }
     if (overlayCanvas != nullptr) {
         if (translated) overlayCanvas->pushTranslation(translationX, 0.0F);
-        scene.drawOverlay(*overlayCanvas);
+        scene.renderOverlay(*overlayCanvas);
         if (translated) overlayCanvas->popTranslation();
     }
+    scene.clearOverlayDirty();
 
     const size_t first = webComponents_.size();
     root.collectWebComponents(webComponents_, root.frame());
@@ -314,7 +320,9 @@ bool Application::notifyPlatformPrepared(RouteId routeId) {
 }
 
 void Application::syncInputRoot() {
-    input_.setRoot(navigator_.current() == nullptr ? nullptr : &navigator_.current()->root());
+    Scene* scene = navigator_.current();
+    input_.setRoot(scene == nullptr ? nullptr : &scene->root());
+    input_.setOverlay(scene == nullptr ? nullptr : scene->drawer());
 }
 
 } // namespace svk

@@ -1,26 +1,19 @@
 #include "dual_web_scene.h"
 
+#include "app_top_bar.h"
 #include "demo_ids.h"
 #include "demo_urls.h"
 
 #include "svk/web_view.h"
 
-#include <algorithm>
+#include <memory>
 #include <string>
-#include <utility>
 
 namespace svkapp {
 namespace {
 
-using svk::Button;
-using svk::Canvas;
 using svk::Color;
 using svk::Dimension;
-using svk::Point;
-using svk::Rect;
-using svk::Size;
-using svk::TextAlign;
-using svk::TextView;
 
 constexpr float kPanelDocumentHeight = 64.0F + 8.0F * 54.0F + 24.0F;
 
@@ -60,83 +53,45 @@ body { color: #293142; font-family: sans-serif; }
 
 } // namespace
 
-class DualWebView final : public svk::ViewGroup {
-public:
-    DualWebView(float density, std::function<void()> onBack)
-        : ViewGroup(demo_ids::dualWebRoot), density_(density) {
-        layoutParams_.width = Dimension::matchParent();
-        layoutParams_.height = Dimension::matchParent();
-        background_ = Color::rgba(246, 248, 253);
+DualWebScene::DualWebScene(float density) : Scene("dual_web"), root_(demo_ids::dualWebRoot) {
+    root_.layoutParams().width = Dimension::matchParent();
+    root_.layoutParams().height = Dimension::matchParent();
+    root_.setBackground(Color::rgba(246, 248, 253));
 
-        leftWeb_ = static_cast<svk::WebView*>(&addChild(std::make_unique<svk::WebView>(
-            demo_ids::dualWebLeft, svk::WebUrl{demo::kSn2701RankUrl})));
-        leftWeb_->setBackground(Color::rgba(237, 243, 251));
-        rightWeb_ = static_cast<svk::WebView*>(&addChild(std::make_unique<svk::WebView>(
-            demo_ids::dualWebRight,
-            makePanelHtml("右侧 WebView", "右侧条目", "#437c59", "#edf7ef"))));
-        rightWeb_->setDocumentHeight(kPanelDocumentHeight * density_);
-        rightWeb_->setBackground(Color::rgba(237, 247, 239));
+    root_.addChild(std::make_unique<demo::AppTopBar>(
+        demo_ids::dualWebTopBar, density, demo_ids::dualWebTitle, "并列 WebView",
+        demo_ids::dualWebBack, "返回", [this] { navigateBack(); }));
 
-        auto title = std::make_unique<TextView>(demo_ids::dualWebTitle, "并列 WebView", 20.0F * density_);
-        title->setTextAlign(TextAlign::Center);
-        title->setBold(true);
-        title_ = static_cast<TextView*>(&addChild(std::move(title)));
+    auto body = std::make_unique<svk::Row>(demo_ids::dualWebBody);
+    body->layoutParams().width = Dimension::matchParent();
+    body->layoutParams().height = Dimension::matchParent();
+    body->layoutParams().weight = 1.0F;
 
-        auto back = std::make_unique<Button>(demo_ids::dualWebBack, "返回", 15.0F * density_);
-        back->setBackground(Color::rgba(78, 84, 98));
-        back->setOnClick(std::move(onBack));
-        back_ = static_cast<Button*>(&addChild(std::move(back)));
-    }
+    leftWeb_ = static_cast<svk::WebView*>(&body->addChild(std::make_unique<svk::WebView>(
+        demo_ids::dualWebLeft, svk::WebUrl{demo::kSn2701RankUrl})));
+    leftWeb_->layoutParams().weight = 1.0F;
+    leftWeb_->layoutParams().height = Dimension::matchParent();
+    leftWeb_->setBackground(Color::rgba(237, 243, 251));
 
-    Size measure(const svk::Constraints& constraints) override {
-        measuredSize_ = Size{constraints.maxWidth, constraints.maxHeight};
-        return measuredSize_;
-    }
+    auto divider = std::make_unique<svk::View>(demo_ids::dualWebDivider);
+    divider->layoutParams().width = Dimension::fixed(density);
+    divider->layoutParams().height = Dimension::matchParent();
+    divider->setBackground(Color::rgba(214, 219, 228));
+    body->addChild(std::move(divider));
 
-    void layout(const Rect& frame) override {
-        View::layout(frame);
-        topBarFrame_ = Rect{frame_.x, frame_.y, frame_.width, 60.0F * density_};
-        title_->layout(Rect{
-            topBarFrame_.x + 82.0F * density_, topBarFrame_.y,
-            std::max(0.0F, topBarFrame_.width - 164.0F * density_), topBarFrame_.height});
-        back_->layout(Rect{topBarFrame_.x + 8.0F * density_, topBarFrame_.y + 6.0F * density_,
-                           66.0F * density_, topBarFrame_.height - 12.0F * density_});
+    rightWeb_ = static_cast<svk::WebView*>(&body->addChild(std::make_unique<svk::WebView>(
+        demo_ids::dualWebRight,
+        makePanelHtml("右侧 WebView", "右侧条目", "#437c59", "#edf7ef"))));
+    rightWeb_->layoutParams().weight = 1.0F;
+    rightWeb_->layoutParams().height = Dimension::matchParent();
+    rightWeb_->setDocumentHeight(kPanelDocumentHeight * density);
+    rightWeb_->setBackground(Color::rgba(237, 247, 239));
 
-        const float gap = density_;
-        const float bodyY = topBarFrame_.bottom();
-        const float bodyHeight = std::max(0.0F, frame_.bottom() - bodyY);
-        const float panelWidth = std::max(0.0F, (frame_.width - gap) * 0.5F);
-        leftWeb_->layout(Rect{frame_.x, bodyY, panelWidth, bodyHeight});
-        dividerFrame_ = Rect{frame_.x + panelWidth, bodyY, gap, bodyHeight};
-        rightWeb_->layout(Rect{dividerFrame_.right(), bodyY, panelWidth, bodyHeight});
-    }
-
-protected:
-    void onDraw(Canvas& canvas) const override {
-        canvas.drawRect(topBarFrame_, Color::rgba(252, 252, 255));
-        canvas.drawLine(Point{topBarFrame_.x, topBarFrame_.bottom() - density_},
-                        Point{topBarFrame_.right(), topBarFrame_.bottom() - density_},
-                        Color::rgba(222, 224, 232), density_);
-        canvas.drawRect(dividerFrame_, Color::rgba(214, 219, 228));
-    }
-
-private:
-    float density_;
-    svk::WebView* leftWeb_ = nullptr;
-    svk::WebView* rightWeb_ = nullptr;
-    TextView* title_ = nullptr;
-    Button* back_ = nullptr;
-    Rect topBarFrame_;
-    Rect dividerFrame_;
-};
-
-DualWebScene::DualWebScene(float density)
-    : Scene("dual_web"),
-      view_(std::make_unique<DualWebView>(density, [this] { navigateBack(); })) {
-    attachRoot(*view_);
+    root_.addChild(std::move(body));
+    attachRoot(root_);
 }
 
 DualWebScene::~DualWebScene() = default;
-svk::View& DualWebScene::root() { return *view_; }
+svk::View& DualWebScene::root() { return root_; }
 
 } // namespace svkapp

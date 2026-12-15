@@ -1,8 +1,11 @@
 add_library(svk_core STATIC
     src/application.cpp
     src/canvas.cpp
+    src/drawer.cpp
     src/input.cpp
+    src/pager.cpp
     src/scene.cpp
+    src/scroll.cpp
     src/view.cpp
     src/web_view.cpp
 )

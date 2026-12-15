@@ -1,11 +1,59 @@
 #include "svk/scene.h"
 
+#include "svk/drawer.h"
+
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
 
 namespace svk {
+
+Scene::~Scene() = default;
+
+void Scene::pause() {
+    onPause();
+    if (drawer_ != nullptr) drawer_->cancelMotion();
+}
+
+void Scene::advanceFrame(double timeSeconds) {
+    onFrame(timeSeconds);
+    if (drawer_ != nullptr) drawer_->advance(timeSeconds);
+}
+
+void Scene::renderOverlay(Canvas& canvas) const {
+    drawOverlay(canvas);
+    if (drawer_ != nullptr) drawer_->drawOverlay(canvas);
+}
+
+void Scene::clearOverlayDirty() {
+    if (drawer_ != nullptr) drawer_->clearDirty();
+}
+
+bool Scene::needsAnyFrame() const {
+    return needsFrame() || (drawer_ != nullptr && drawer_->needsFrame());
+}
+
+void Scene::setDrawer(std::unique_ptr<DrawerView> drawer) {
+    drawer_ = std::move(drawer);
+    if (drawer_ != nullptr) {
+        drawer_->setInvalidationListener([this] {
+            // 页面可以读取 Overlay 进度参与布局，必须同时使根布局和绘制失效。
+            root().requestLayout();
+            root().invalidate();
+        });
+        invalidate();
+    }
+}
+
+void Scene::layoutOverlay() {
+    if (drawer_ != nullptr) drawer_->layoutOverlay(root().frame());
+}
+
+View* Scene::findView(ViewId id) {
+    if (View* result = root().findView(id)) return result;
+    return drawer_ == nullptr ? nullptr : drawer_->findView(id);
+}
 
 void Scene::attachRoot(View& root) {
     root.setInvalidationListener([this] { invalidate(); });
@@ -57,7 +105,7 @@ bool Navigator::applyPending(double timeSeconds) {
         auto scene = std::move(pendingScene_);
         if (scene == nullptr) return false;
         Route* outgoing = routes_.empty() ? nullptr : routes_.back().get();
-        if (outgoing != nullptr) outgoing->scene->onPause();
+        if (outgoing != nullptr) outgoing->scene->pause();
         scene->attachRuntime(&runtime_);
         auto route = std::make_unique<Route>();
         route->id = nextRouteId_++;
@@ -79,7 +127,7 @@ bool Navigator::applyPending(double timeSeconds) {
     }
 
     if (routes_.size() <= 1) return false;
-    routes_.back()->scene->onPause();
+    routes_.back()->scene->pause();
     auto removed = std::move(routes_.back());
     routes_.pop_back();
     transition_ = std::make_unique<Transition>();
@@ -154,10 +202,10 @@ std::optional<TransitionSnapshot> Navigator::transitionSnapshot() const {
 
 View* Navigator::findView(RouteId routeId, ViewId viewId) {
     for (const auto& route : routes_) {
-        if (route->id == routeId) return route->scene->root().findView(viewId);
+        if (route->id == routeId) return route->scene->findView(viewId);
     }
     if (transition_ != nullptr && transition_->removed != nullptr && transition_->removed->id == routeId) {
-        return transition_->removed->scene->root().findView(viewId);
+        return transition_->removed->scene->findView(viewId);
     }
     return nullptr;
 }

@@ -73,7 +73,7 @@ struct LayoutParams {
     Dimension width = Dimension::wrapContent();
     Dimension height = Dimension::wrapContent();
     Insets margin;
-    // 当前仅 Column 使用：正数子节点按比例分配扣除固定内容、间距后的剩余高度。
+    // Column 按剩余高度、Row 按剩余宽度分配；只有正数参与权重计算。
     float weight = 0.0F;
 };
 
