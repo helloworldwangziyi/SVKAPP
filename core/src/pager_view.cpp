@@ -34,6 +34,13 @@ void PagerView::setOnPageChanged(std::function<void(int)> listener) {
     onPageChanged_ = std::move(listener);
 }
 
+void PagerView::setOffscreenPageLimit(int limit) {
+    const int updated = std::clamp(limit, 0, pageCount_ - 1);
+    if (offscreenPageLimit_ == updated) return;
+    offscreenPageLimit_ = updated;
+    markDirty(DirtyPlatform);
+}
+
 void PagerView::animateToPage(int page, double timeSeconds) {
     for (const auto& child : children_) child->cancelMotion();
     pager_.animateTo(page, timeSeconds);
@@ -91,6 +98,31 @@ void PagerView::drawOverlay(Canvas& canvas) const {
         child->drawOverlay(canvas);
     }
     canvas.popClip();
+}
+
+void PagerView::collectWebComponents(std::vector<WebComponentDescriptor>& components,
+                                     const Rect& clip) const {
+    Rect childClip;
+    if (visible() && !clip.empty()) {
+        const float left = std::max(frame().left(), clip.left());
+        const float top = std::max(frame().top(), clip.top());
+        const float right = std::min(frame().right(), clip.right());
+        const float bottom = std::min(frame().bottom(), clip.bottom());
+        childClip = Rect{left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
+    }
+    for (size_t index = 0; index < children_.size(); ++index) {
+        const size_t first = components.size();
+        children_[index]->collectWebComponents(components, childClip);
+        const auto page = static_cast<int>(index);
+        if (std::abs(page - pager_.selectedPage()) > offscreenPageLimit_) continue;
+        for (size_t component = first; component < components.size(); ++component) {
+            auto& descriptor = components[component];
+            if (descriptor.visible()) continue;
+            // 预取只建立隐藏实例；Route 转场是否等待由 Application 独立标记。
+            descriptor.preload = true;
+            descriptor.inputEnabled = false;
+        }
+    }
 }
 
 void PagerView::advanceFrame(double timeSeconds) {

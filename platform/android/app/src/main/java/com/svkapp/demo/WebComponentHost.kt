@@ -142,6 +142,7 @@ class WebComponentHost(
         inputMode: Int,
         inputEnabled: Boolean,
         preload: Boolean,
+        transitionPreload: Boolean,
     ) {
         val key = WebKey(routeId, viewId)
         seen.add(key)
@@ -151,15 +152,15 @@ class WebComponentHost(
         val entry = if (existing != null) {
             existing
         } else {
-            // 保留 Route 的隐藏节点只有已存在实例才继续保留；预加载节点必须拥有目标几何。
-            if (!clipVisible) return
+            // 普通隐藏节点只保留已有实例；preload 使用 bounds 提前创建，无需可见裁剪。
+            if (!clipVisible && !preload) return
             val created = createWebView(key)
-            if (preload) preparedRoutes.add(routeId)
+            if (transitionPreload) preparedRoutes.add(routeId)
             entries[key] = created
             created
         }
         entry.view.inputEnabled = inputEnabled
-        if (!clipVisible) {
+        if (!clipVisible && !preload) {
             entry.setPreRasterEnabled(false)
             entry.view.visibility = View.INVISIBLE
             return

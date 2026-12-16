@@ -121,7 +121,7 @@ struct AndroidHost {
         }
         jclass type = env->GetObjectClass(view);
         jmethodID begin = env->GetMethodID(type, "beginWebFrame", "()V");
-        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JJFFFFFFFFLjava/lang/String;FILjava/lang/String;IZZ)V");
+        jmethodID sync = env->GetMethodID(type, "syncWebView", "(JJFFFFFFFFLjava/lang/String;FILjava/lang/String;IZZZ)V");
         jmethodID end = env->GetMethodID(type, "endWebFrame", "()V");
         if (begin != nullptr && sync != nullptr && end != nullptr && !env->ExceptionCheck()) {
             env->CallVoidMethod(view, begin);
@@ -129,10 +129,11 @@ struct AndroidHost {
                 if (env->ExceptionCheck()) break;
                 const auto bounds = component.renderBounds();
                 const auto& clip = component.clipBounds;
-                // 隐藏节点只参与实例保留和层级排序，重新可见时再提交正文。
-                jstring html = env->NewStringUTF(component.visible() ? component.html.c_str() : "");
+                // 隐藏保留节点不重复提交来源；隐藏准备节点需要来源以提前加载。
+                const bool needsSource = component.visible() || component.preload;
+                jstring html = env->NewStringUTF(needsSource ? component.html.c_str() : "");
                 if (html == nullptr) break;
-                jstring url = env->NewStringUTF(component.visible() ? component.url.c_str() : "");
+                jstring url = env->NewStringUTF(needsSource ? component.url.c_str() : "");
                 if (url == nullptr) {
                     env->DeleteLocalRef(html);
                     break;
@@ -144,7 +145,8 @@ struct AndroidHost {
                                     html, component.nativeScrollY(), static_cast<jint>(component.background), url,
                                     static_cast<jint>(component.inputMode),
                                     static_cast<jboolean>(component.inputEnabled),
-                                    static_cast<jboolean>(component.preload));
+                                    static_cast<jboolean>(component.preload),
+                                    static_cast<jboolean>(component.transitionPreload));
                 env->DeleteLocalRef(url);
                 env->DeleteLocalRef(html);
             }

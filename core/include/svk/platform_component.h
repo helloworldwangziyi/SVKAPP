@@ -31,9 +31,12 @@ struct WebComponentDescriptor {
     WebInputMode inputMode = WebInputMode::Native;
     // 转场门控只禁止新输入，不改变 inputMode，避免平台按临时状态重配网页手势。
     bool inputEnabled = true;
-    // 转场准备阶段使用：节点尚未显示，但平台应提前创建并按来源启动加载。
-    // 平台在 preload 为 true 时不得显示该节点；转入动画后由下一帧快照清除。
+    // 通用隐藏准备：平台按 bounds 创建实例并加载来源，但不得显示或接收输入。
+    // 容器可在节点被裁剪时设置；下一帧不再需要准备或已经可见时清除。
     bool preload = false;
+    // Route 转场确认的专用子集。只有该字段允许触发宿主 prepared 回调并解除导航等待；
+    // 页内 Pager 预取只设置 preload，不得推进 Route 状态机。
+    bool transitionPreload = false;
 
     bool visible() const { return !clipBounds.empty(); }
     // 已知完整高度的本地文档移动整个 WebView；URL 文档保持视口位置并滚动系统内部内容。

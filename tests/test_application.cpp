@@ -442,11 +442,63 @@ void testPagerViewAndGestureInterception() {
     input.dispatch({PointerAction::Up, 0, {50.0F, 100.0F}, 2.20});
     CHECK(clicks[0] == 0 && clicks[1] == 0);
 
+    // 未超过拖动阈值的按下/抬起仍由 Button 接收，父容器不能吞掉点击。
+    input.dispatch({PointerAction::Down, 0, {50.0F, 200.0F}, 3.0});
+    input.dispatch({PointerAction::Up, 0, {50.0F, 200.0F}, 3.04});
+    CHECK(clicks[1] == 1);
+
     Canvas canvas;
     pager.draw(canvas);
     CHECK(findText(canvas, "zero") == nullptr);
     CHECK(findText(canvas, "one") != nullptr);
     input.cancel();
+}
+
+void testPagerViewPlatformPreload() {
+    svk::PagerView pager(100, 3);
+    for (int index = 0; index < 3; ++index) {
+        auto page = std::make_unique<svk::WebView>(
+            static_cast<svk::ViewId>(110 + index), svk::WebUrl{"https://example.com"});
+        page->layoutParams().height = svk::Dimension::matchParent();
+        pager.addPage(std::move(page));
+    }
+    pager.measure(svk::Constraints::tight(svk::Size{300.0F, 400.0F}));
+    pager.layout(svk::Rect{0.0F, 0.0F, 300.0F, 400.0F});
+    std::vector<svk::WebComponentDescriptor> components;
+    pager.collectWebComponents(components, pager.frame());
+    CHECK(components.size() == 3);
+    CHECK(components[0].visible());
+    CHECK(!components[1].preload && !components[2].preload);
+
+    pager.setOffscreenPageLimit(1);
+    components.clear();
+    pager.collectWebComponents(components, pager.frame());
+    CHECK(!components[0].preload);
+    CHECK(components[1].preload);
+    CHECK(!components[1].visible());
+    CHECK(!components[1].inputEnabled);
+    CHECK(!components[1].transitionPreload);
+    CHECK(!components[2].preload);
+
+    // 目标页立即成为新的选中页，预取范围随之移动；页内预取不得请求 Route 确认。
+    pager.animateToPage(2, 1.0);
+    components.clear();
+    pager.collectWebComponents(components, pager.frame());
+    CHECK(!components[0].preload);
+    CHECK(components[1].preload);
+    CHECK(components[2].preload);
+    CHECK(!components[2].transitionPreload);
+    pager.advanceFrame(1.2);
+    pager.layout(pager.frame());
+    components.clear();
+    pager.collectWebComponents(components, pager.frame());
+    CHECK(components[2].visible());
+    CHECK(!components[2].preload);
+
+    pager.setOffscreenPageLimit(-1);
+    components.clear();
+    pager.collectWebComponents(components, pager.frame());
+    CHECK(!components[0].preload && !components[1].preload && !components[2].preload);
 }
 
 void testDrawerView() {
@@ -685,6 +737,25 @@ void testTransitionLifecycleAndInterruption() {
     application.render(canvas, 3.30);
     CHECK(!application.transitioning());
     CHECK(application.routeCount() == 1);
+}
+
+void testLinkedInitialTabClick() {
+    auto application = makeApplication();
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    Canvas canvas;
+    application->render(canvas, 1.10);
+    auto* linked = dynamic_cast<svkapp::LinkedScene*>(application->activeScene());
+    CHECK(linked != nullptr);
+    CHECK(linked->entryRevealOffset() > 0.0F);
+    CHECK(application->webComponents()[0].preload);
+    CHECK(!application->webComponents()[0].transitionPreload);
+
+    // 首次进入尚未展开正文时，Tab 点击与上滑展开是两种独立手势。
+    click(*application, svkapp::demo_ids::linkedTabBase + 1, 2.0);
+    application->render(canvas, 2.30);
+    CHECK(linked->selectedPage() == 1);
+    CHECK_NEAR(linked->pageProgress(), 1.0F, 0.001F);
+    CHECK(linked->entryRevealOffset() > 0.0F);
 }
 
 void testLinkedPagingScrollAndDrawer() {
@@ -1425,12 +1496,14 @@ int main() {
         {"Scroll and fling models", testScrollAndFlingModels},
         {"Scroll and List views", testScrollAndListViews},
         {"Pager view and gesture interception", testPagerViewAndGestureInterception},
+        {"Pager view platform preload", testPagerViewPlatformPreload},
         {"Drawer view", testDrawerView},
         {"Drawer frame requests", testDrawerFrameRequests},
         {"Button cancel and multi pointer", testButtonCancelAndMultiPointer},
         {"Navigation and state restore", testNavigationAndStateRestore},
         {"Transition frames and input gate", testTransitionFramesAndInputGate},
         {"Transition lifecycle and interruption", testTransitionLifecycleAndInterruption},
+        {"Linked initial Tab click", testLinkedInitialTabClick},
         {"Linked paging scroll and drawer", testLinkedPagingScrollAndDrawer},
         {"Linked native List uses ScrollView", testLinkedNativeListUsesScrollView},
         {"Horizontal paging does not skip", testHorizontalPagingDoesNotSkip},

@@ -277,6 +277,11 @@ void Application::appendSceneFrame(Scene& scene, RouteId routeId, float translat
         component.routeId = routeId;
         component.bounds.x += translationX;
         component.clipBounds.x += translationX;
+        // 转场和离场 Route 不新增页内预取，避免平台初始化与导航动画争用 UI 线程。
+        if (transitioning || routeId != currentRouteId()) {
+            component.preload = false;
+            component.transitionPreload = false;
+        }
         const Rect translatedClip = component.clipBounds;
         const float left = std::max(translatedClip.left(), viewport.left());
         const float top = std::max(translatedClip.top(), viewport.top());
@@ -303,7 +308,8 @@ void Application::appendPreparingIncoming(Scene& scene, RouteId routeId) {
         const float bottom = std::min(clip.bottom(), viewport.bottom());
         component.clipBounds = Rect{left, top, std::max(0.0F, right - left), std::max(0.0F, bottom - top)};
         component.inputEnabled = false;
-        component.preload = component.visible();
+        component.transitionPreload = component.visible();
+        component.preload = component.preload || component.transitionPreload;
     }
 }
 
@@ -317,6 +323,7 @@ void Application::appendRetainedWebComponents(const std::vector<RouteId>& active
             component.routeId = route->id;
             component.inputEnabled = false;
             component.preload = false;
+            component.transitionPreload = false;
         }
     }
 }

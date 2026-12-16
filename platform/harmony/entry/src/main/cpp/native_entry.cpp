@@ -126,6 +126,7 @@ struct NapiHost {
             napi_set_named_property(env, state, "inputMode", numberValue(env, static_cast<int>(component.inputMode)));
             napi_set_named_property(env, state, "inputEnabled", boolValue(env, component.inputEnabled));
             napi_set_named_property(env, state, "preload", boolValue(env, component.preload));
+            napi_set_named_property(env, state, "transitionPreload", boolValue(env, component.transitionPreload));
             napi_value html = nullptr;
             napi_create_string_utf8(env, component.html.c_str(), NAPI_AUTO_LENGTH, &html);
             napi_set_named_property(env, state, "html", html);

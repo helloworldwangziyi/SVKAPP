@@ -98,6 +98,7 @@ public:
             3010, [this](Canvas& canvas, const Rect& bounds) { drawHeader(canvas, bounds); })));
         auto pager = std::make_unique<svk::PagerView>(3011, kPageCount);
         pager_ = pager.get();
+        pager_->setOffscreenPageLimit(1);
         pager_->setOnPageChanged([this](int) { updateTabStyles(); });
 
         auto local = std::make_unique<svk::ListView>(3030, 3031, density_);
@@ -211,13 +212,16 @@ public:
         }
     }
 
-    svk::View* hitTest(Point point) override {
-        if (!visible() || !interactive() || !frame_.contains(point)) return nullptr;
-        if (entryRevealOffset_ > 0.0001F && tabFrame_.contains(point)) return pages_[currentPage()];
-        return ViewGroup::hitTest(point);
-    }
-
     bool acceptsInput() const override { return true; }
+
+    bool onInterceptPointerEvent(const PointerEvent& event) override {
+        if (event.action == PointerAction::Down) {
+            revealGestureFromTab_ = entryRevealOffset_ > 0.0001F && tabFrame_.contains(event.position);
+        }
+        // 点击始终留给 Tab Button；只有纵向位移越阈值后，根节点才接管展开手势。
+        return event.action == PointerAction::Move && revealGestureFromTab_ &&
+            event.axis == svk::DragAxis::Vertical;
+    }
 
     bool onPointerEvent(const PointerEvent& event) override {
         clockSeconds_ = event.timeSeconds;
@@ -326,6 +330,7 @@ private:
     Rect topBarFrame_;
     Rect tabFrame_;
     Rect contentFrame_;
+    bool revealGestureFromTab_ = false;
     float outerOffset_ = 0.0F;
     float entryRevealOffset_ = -1.0F;
     double clockSeconds_ = 0.0;

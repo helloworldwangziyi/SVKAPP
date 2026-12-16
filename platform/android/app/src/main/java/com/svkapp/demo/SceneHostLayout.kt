@@ -134,9 +134,10 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
         inputMode: Int,
         inputEnabled: Boolean,
         preload: Boolean,
+        transitionPreload: Boolean,
     ) = webComponents.sync(
         routeId, viewId, left, top, width, height, clipLeft, clipTop, clipRight, clipBottom,
-        html, scrollY, background, url, inputMode, inputEnabled, preload,
+        html, scrollY, background, url, inputMode, inputEnabled, preload, transitionPreload,
     )
 
     fun endWebFrame() = webComponents.endFrame()

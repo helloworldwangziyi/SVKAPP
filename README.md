@@ -18,7 +18,7 @@ SVKApp 是一个计划跨三个平台的全新 App 框架与示例工程。框�
 
 平台 Web 资源按 Route 生命周期管理：Push 到目标位置含可见 Web 节点的新 Route 时，先进入准备阶段，由宿主隐藏创建并按 `preload` 描述开始加载，确认后（或 300ms 超时后）才启动 240ms 转场；仍留在导航栈中的被覆盖 Route 保留已创建的 Web 实例，Pop 返回时直接复用，不再重新加载。该路径已在 Android 真机验证 C/D 往返和重复进入。
 
-页面组合已提取 `Column`、`Row`、`Stack` 和 app 共享 `AppTopBar`，D 页通过全宽正文承载一个线上 Web。C 页的分页、偏移边界和惯性分别由 core 的 `PagerModel`、`ScrollModel`、`FlingModel` 提供，EntryReveal、Header 联动和 Web 手势归属仍作为 C 页策略保留。抽屉由 Scene 级 `DrawerView` 统一处理，C 页只声明位置、顶部偏移、标题和菜单项。
+页面组合已提取 `Column`、`Row`、`Stack` 和 app 共享 `AppTopBar`，D 页通过全宽正文承载一个线上 Web。C 页的分页、偏移边界和惯性分别由 core 的 `PagerModel`、`ScrollModel`、`FlingModel` 提供，EntryReveal、Header 联动和 Web 手势归属仍作为 C 页策略保留。`PagerView` 默认懒加载平台组件，可通过 `setOffscreenPageLimit()` 有界预取相邻页的隐藏 Web；C 页预取一页，输入分发保证 Tab 点击与父容器拖动拦截互不混用。抽屉由 Scene 级 `DrawerView` 统一处理，C 页只声明位置、顶部偏移、标题和菜单项。
 
 设计与实施文档：
 

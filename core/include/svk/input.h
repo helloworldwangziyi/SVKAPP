@@ -51,6 +51,8 @@ public:
     // 已建立的输入会话不重新命中，Overlay 变化会先取消旧会话。
     void setOverlay(View* overlay);
     // 返回目标是否接收事件；第二根手指会取消当前会话，并封锁到该手指抬起。
+    // Down 固定最深层命中目标。父容器只能在 Move 锁轴后拦截，分发器先取消原子节点，
+    // 再向新目标补发 Down 和当前 Move；未发生拦截的 Up 仍交给原目标形成点击。
     bool dispatch(const PointerEvent& event);
     // 联动 Web 用此入口提交完整序列。Pending 保留网页点击且暂不滚动 Scene；
     // Scene 接管时平台取消网页手势，Web 表示网页独占，本段不再转交 Scene。

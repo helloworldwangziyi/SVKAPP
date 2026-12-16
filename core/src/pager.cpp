@@ -27,6 +27,7 @@ void PagerModel::dragTo(float progress) {
 }
 
 void PagerModel::settleFromDrag(float predictedProgress, double timeSeconds) {
+    // 手势落页统一经过相邻页约束；直接调用 animateTo 的按钮导航不受此限制。
     animateTo(adjacentPageForProgress(predictedProgress), timeSeconds);
 }
 

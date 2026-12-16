@@ -113,7 +113,7 @@ struct Index {
       if (entry === undefined) {
         if (!state.visible && !state.preload) continue;
         entry = new WebComponentEntry(state.routeId, state);
-        if (state.preload) {
+        if (state.transitionPreload) {
           this.pendingWebReady.set(state.routeId, (this.pendingWebReady.get(state.routeId) ?? 0) + 1);
         }
       } else {
@@ -143,6 +143,7 @@ struct Index {
       current.visible === next.visible && current.fitContent === next.fitContent &&
       current.inputMode === next.inputMode && current.inputEnabled === next.inputEnabled &&
       current.preload === next.preload &&
+      current.transitionPreload === next.transitionPreload &&
       current.background === next.background &&
       current.html === next.html && current.url === next.url;
   }

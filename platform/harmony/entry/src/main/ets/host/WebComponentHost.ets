@@ -31,6 +31,7 @@ export interface WebComponentState {
   inputMode: WebInputMode;
   inputEnabled: boolean;
   preload: boolean;
+  transitionPreload: boolean;
   scrollY: number;
   background: number;
   html: string;
@@ -105,7 +106,7 @@ export struct WebComponentHost {
 
   private updateWebContent(): void {
     const state = this.entry.state;
-    if (!this.active || !this.attached || !state.visible) return;
+    if (!this.active || !this.attached || (!state.visible && !state.preload)) return;
     try {
       if (state.url.length > 0 && this.loadedUrl !== state.url) {
         this.controller.loadUrl(state.url);
@@ -128,7 +129,8 @@ export struct WebComponentHost {
   }
 
   private applyScrollY(scrollY: number): void {
-    if (!this.active || !this.attached || !this.entry.state.visible || this.entry.state.fitContent) return;
+    if (!this.active || !this.attached || (!this.entry.state.visible && !this.entry.state.preload) ||
+      this.entry.state.fitContent) return;
     if (Math.abs(this.appliedScrollY - scrollY) <= 0.5) return;
     try {
       this.controller.scrollTo(0, px2vp(scrollY), 0);
@@ -177,8 +179,8 @@ export struct WebComponentHost {
         .height(this.entry.state.fitContent ? 'auto' : px2vp(Math.round(this.entry.state.height)))
         .layoutMode(this.entry.state.fitContent ? WebLayoutMode.FIT_CONTENT : WebLayoutMode.NONE)
         .position({
-          x: px2vp(this.entry.state.left - this.entry.state.clipLeft),
-          y: px2vp(this.entry.state.top - this.entry.state.clipTop),
+          x: px2vp(this.entry.state.visible ? this.entry.state.left - this.entry.state.clipLeft : 0),
+          y: px2vp(this.entry.state.visible ? this.entry.state.top - this.entry.state.clipTop : 0),
         })
         .backgroundColor(this.entry.state.background)
         .opacity(this.entry.state.preload ? 0 : 1)
@@ -200,7 +202,7 @@ export struct WebComponentHost {
           setTimeout(() => {
             if (!this.active) return;
             this.updateWebContent();
-            this.onReady(this.entry.state.routeId);
+            if (this.entry.state.transitionPreload) this.onReady(this.entry.state.routeId);
           }, 0);
         })
         .onPageEnd((event) => {
@@ -216,10 +218,16 @@ export struct WebComponentHost {
         })
     }
     .alignContent(Alignment.TopStart)
-    .position({ x: px2vp(this.entry.state.clipLeft), y: px2vp(this.entry.state.clipTop) })
-    .width(px2vp(Math.max(0, this.entry.state.clipRight - this.entry.state.clipLeft)))
-    .height(px2vp(Math.max(0, this.entry.state.clipBottom - this.entry.state.clipTop)))
+    .position({
+      x: px2vp(this.entry.state.visible ? this.entry.state.clipLeft : this.entry.state.left),
+      y: px2vp(this.entry.state.visible ? this.entry.state.clipTop : this.entry.state.top),
+    })
+    .width(px2vp(this.entry.state.visible ?
+      Math.max(0, this.entry.state.clipRight - this.entry.state.clipLeft) : this.entry.state.width))
+    .height(px2vp(this.entry.state.visible ?
+      Math.max(0, this.entry.state.clipBottom - this.entry.state.clipTop) : this.entry.state.height))
     .clip(true)
-    .visibility(this.entry.state.visible ? Visibility.Visible : Visibility.Hidden)
+    // 隐藏预取仍挂载 ArkWeb 以完成初始化，子 Web 的 opacity 保持为 0。
+    .visibility(this.entry.state.visible || this.entry.state.preload ? Visibility.Visible : Visibility.Hidden)
   }
 }
