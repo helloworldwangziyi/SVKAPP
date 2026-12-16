@@ -335,7 +335,7 @@ LinkedScene::LinkedScene(float density) : Scene("linked") {
     auto drawer = std::make_unique<svk::DrawerView>(
         demo_ids::linkedDrawer, density, demo_ids::linkedDrawerTitle, "统一菜单");
     drawer->setBodyTopOffset(60.0F * density);
-    drawer->addItem(demo_ids::linkedDrawerDualWeb, "双 Web",
+    drawer->addItem(demo_ids::linkedDrawerDualWeb, "线上 WebView",
                     [this, density] { navigateTo<DualWebScene>(density); });
     for (int index = 1; index < 4; ++index) {
         drawer->addItem(demo_ids::linkedDrawerItemBase + index,

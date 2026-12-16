@@ -78,9 +78,9 @@ Android 构建基线已经确定：AGP 8.5.2、Kotlin 2.0.0、Gradle 8.9、JDK 1
 - 首个 Demo 不依赖网络图片或复杂资源。
 - 不能把当前文本能力宣称为完整文本 UI。
 
-### 2.5 多视图 C 页与双 Web D 页的内容类型
+### 2.5 多视图 C 页与单 Web D 页的内容类型
 
-C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条目，不创建多个物理 Surface。进入 C 页时 Header 已收起，Tab 与正文从屏幕下方开始，首段上滑先把正文拉到 Tab 下方，再进入共享 Header 和页内滚动逻辑。行情页保持自绘，资讯页加载线上沪锡 2701 持仓排行，自选页使用本地 HTML。当前验证页内多 View 布局、共享状态、分页、纵向滚动、惯性、菜单以及多个系统 Web 组件的承载，不是系统多 Surface 合成能力。C 页菜单第一项继续 push 到 D 页；D 页在顶栏下并列放置两个独立 Web 节点，左侧加载同一线上排行，右侧使用本地 HTML，返回时销毁 D 的组件并恢复 C 的菜单现场。
+C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条目，不创建多个物理 Surface。进入 C 页时 Header 已收起，Tab 与正文从屏幕下方开始，首段上滑先把正文拉到 Tab 下方，再进入共享 Header 和页内滚动逻辑。行情页保持自绘，资讯页加载线上沪锡 2701 持仓排行，自选页使用本地 HTML。当前验证页内多 View 布局、共享状态、分页、纵向滚动、惯性、菜单以及多个系统 Web 组件的承载，不是系统多 Surface 合成能力。C 页菜单第一项继续 push 到 D 页；D 页在顶栏下全宽放置一个 Web 节点，加载同一线上排行，返回时销毁 D 的组件并恢复 C 的菜单现场。
 
 - Scene 可通过 `svk::WebView` 创建一个或多个 Web 节点。平台宿主按 RouteId + ViewId 同步整帧快照，按 ViewTree 顺序合成。被裁剪的节点保留已创建的实例；仍留在导航栈中的 Route 继续以不可见描述出现，只隐藏并保留已创建实例；Route 出栈后节点才从帧快照消失并释放。转场期间可同时保留离场与入场 Route 的实例，高度回调携带 RouteId 防止串页。
 - 帧描述的 `WebInputMode` 指定按下入口。C 页资讯使用 `Coordinated`，本地自选与菜单覆盖区域由 `Scene` 接管，D 页使用 `Native` 保留独立网页交互。平台按可见裁剪范围和绘制顺序命中，按下后固定目标。
@@ -88,7 +88,7 @@ C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条
 - `InputDispatcher` 在按下时中止旧惯性，`DragGesture` 首次达到 8 个逻辑像素时锁定主轴。点击留在网页。横向命中结果尚未返回时保持原方向，图表和横向滚动容器独占横滑，普通区域横滑由父级 `PagerView` 拦截，纵拖由 `ScrollView` 处理并调用 C 页的嵌套消费策略。上滑先收 Header 再滚正文，下滑按相反顺序消费同一段位移。仅页内偏移变化时直接更新 Web 滚动和绘制，跨边界保留余量。单次横拖最多切到相邻页，Tab 可直接跳页。
 - `platform/web_input.h` 为两个平台提供同一份文档脚本。联动页使用 `touch-action: pan-x`，脚本上报按下时的 DOM 命中，在判定期间读取手势归属。Canvas 和 ECharts 在点击或横滑成立后才收到起点，纵拖时避免弹出提示或移动区间滑块。网页原生横向溢出容器、范围输入框及 `data-svk-horizontal` 标记区域也保留横滑。独立网页只安装内容尺寸观察器。
 - 远程 URL 使用固定视口和 `ASYNC_RENDER`，本地整页平移文档在创建时使用 `SYNC_RENDER`，运行中不切换模式。鸿蒙滚动值由控制器直接消费，只有几何、内容、输入模式或可见性变化才替换 `@Observed` 状态，避免滚动帧触发 Web 组件更新。Web 由位于绝对裁剪区域的容器通过 `clip(true)` 裁剪，Web 自身使用相对容器的位置，联动期间不创建临时 `clipShape`。
-- C/D 页共用 app 层 `AppTopBar`。D 页使用 `Column` 组合顶栏与正文，正文使用带 weight 的 `Row` 和独立 Divider 布置左右 Web；C 页使用 core 的 `PagerView` 组合三个页面，行情页使用 `ListView`，两个 Web 页使用固定视口的 `ScrollView`。容器统一管理分页几何、滚动边界、惯性、滚动条、动画帧和暂停；EntryReveal → Header → 页内滚动的顺序和单次横拖的 Web 手势归属仍是 C 页专属策略。抽屉由 Scene 持有的 `DrawerView` 统一实现，C 页只声明右侧位置、宽度、顶栏偏移、标题和菜单项；动画、遮罩、输入、关闭、返回和帧调度不进入页面代码。
+- C/D 页共用 app 层 `AppTopBar`。D 页使用 `Column` 组合顶栏与正文，正文使用带 weight 的 `Row` 全宽布置线上 Web；C 页使用 core 的 `PagerView` 组合三个页面，行情页使用 `ListView`，两个 Web 页使用固定视口的 `ScrollView`。容器统一管理分页几何、滚动边界、惯性、滚动条、动画帧和暂停；EntryReveal → Header → 页内滚动的顺序和单次横拖的 Web 手势归属仍是 C 页专属策略。抽屉由 Scene 持有的 `DrawerView` 统一实现，C 页只声明右侧位置、宽度、顶栏偏移、标题和菜单项；动画、遮罩、输入、关闭、返回和帧调度不进入页面代码。
 - 可预先确定高度的本地文档通过 `setDocumentHeight()` 启用整页平移。远程 URL 使用系统 Web 的内部滚动，初始高度为 0；Android 在文档可绘制后读取 WebView 原生纵向滚动范围与视口长度之差，加上视口高度回报给 core。页面加载、视口尺寸和 DOM 滚动范围变化触发复测，实际滚动按当前原生范围夹取。鸿蒙使用当前 DOM 的可滚动距离与布局视口宽度之比换算物理像素，避免 Web 刚创建时 `getPageHeight()` 读到过期尺寸。加载后 500 ms 仍未收到 DOM 尺寸时才读取系统高度。core 根据真实物理像素高度限制滚动范围，高度缩小时同步夹取已有偏移。返回 Route 重建 Web 时，`ScrollView` 保留暂停前的目标偏移，按当前实际高度限制显示位置，直到用户再次纵拖。
 - Android 用 `Choreographer` 的帧时间推进惯性。可见且尺寸不超过宿主的联动 URL WebView 启用 `offscreenPreRaster`，离开视口时关闭。仅 Web 偏移变动的帧复用主 Canvas，JNI 只同步可见 Web 的位置和内部滚动值，同帧更新 Overlay。Header、分页、菜单、视口或文档变化时恢复完整提交。
 - 菜单和滚动条绘制在独立的透明 Overlay 上。鸿蒙帧调度使用 `displaySync`，动画期间保持回调，静止时停止，请求范围为 30–120 Hz、期望 120 Hz。

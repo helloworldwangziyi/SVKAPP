@@ -324,7 +324,7 @@ Host 测试不设置平台 `requestFrame` 回调，手动调用 `render()` 提�
 - 转场中点击不会改变 Route。
 - 进入中返回、前后台和非有限时间均能落定。
 - Pop 完成前旧 Route 可查找，完成后才 `onStop` 和销毁。
-- 双 Web Route 在转场中同时存在，身份与高度回调互不串页。
+- 不同 Web Route 在转场中同时存在，身份与高度回调互不串页。
 - 新 Route 的目标可见 Web 节点先以 `preload` 描述出现；宿主确认前动画不推进，超时后兜底；被覆盖 Route 的 Web 描述在离场后以不可见形式继续存在。
 
 见 `tests/test_application.cpp` 的转场与 Web Route identity 用例。

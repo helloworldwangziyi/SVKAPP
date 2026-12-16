@@ -1061,36 +1061,28 @@ void testDualWebNavigationAndLayout() {
     application->render(canvas, 3.40);
 
     const auto* left = application->findView(svkapp::demo_ids::dualWebLeft);
-    const auto* right = application->findView(svkapp::demo_ids::dualWebRight);
     const auto* back = application->findView(svkapp::demo_ids::dualWebBack);
     const auto* title = application->findView(svkapp::demo_ids::dualWebTitle);
     CHECK(left != nullptr);
-    CHECK(right != nullptr);
     CHECK(back != nullptr);
     CHECK(title != nullptr);
-    CHECK(text(*application, svkapp::demo_ids::dualWebTitle) == "并列 WebView");
+    CHECK(text(*application, svkapp::demo_ids::dualWebTitle) == "线上 WebView");
     CHECK_NEAR(title->frame().bottom(), left->frame().y, 0.001F);
     CHECK(back->frame().bottom() <= left->frame().y);
     CHECK_NEAR(left->frame().y, 80.0F, 0.001F);
     CHECK_NEAR(left->frame().height, 700.0F, 0.001F);
-    CHECK_NEAR(left->frame().width, 199.5F, 0.001F);
-    CHECK_NEAR(right->frame().width, 199.5F, 0.001F);
-    CHECK_NEAR(left->frame().right() + density, right->frame().x, 0.001F);
-    CHECK_NEAR(right->frame().right(), 400.0F, 0.001F);
+    CHECK_NEAR(left->frame().width, 400.0F, 0.001F);
+    CHECK_NEAR(left->frame().right(), 400.0F, 0.001F);
 
-    CHECK(application->webComponents().size() == 4);
+    CHECK(application->webComponents().size() == 3);
     CHECK(application->webComponents()[0].viewId == svkapp::demo_ids::dualWebLeft);
     CHECK(application->webComponents()[0].inputMode == svk::WebInputMode::Native);
-    CHECK(application->webComponents()[1].viewId == svkapp::demo_ids::dualWebRight);
     CHECK(application->webComponents()[0].visible());
-    CHECK(application->webComponents()[1].visible());
     CHECK(application->webComponents()[0].url == svkapp::demo::kSn2701RankUrl);
     CHECK(application->webComponents()[0].html.empty());
-    CHECK(application->webComponents()[1].url.empty());
-    CHECK(application->webComponents()[1].html.find("右侧 WebView") != std::string::npos);
+    CHECK(!application->webComponents()[1].visible());
     CHECK(!application->webComponents()[2].visible());
-    CHECK(!application->webComponents()[3].visible());
-    CHECK(application->webComponents()[2].routeId == linkedRoute);
+    CHECK(application->webComponents()[1].routeId == linkedRoute);
 
     click(*application, svkapp::demo_ids::dualWebBack, 4.0);
     CHECK(application->activeScene()->name() == "linked");
@@ -1139,19 +1131,14 @@ void testWebTransitionRouteIdentity() {
     application->render(canvas, 3.06);
     CHECK(application->transitionPreparing());
     bool preloadedLeft = false;
-    bool preloadedRight = false;
     for (const auto& component : application->webComponents()) {
         if (component.routeId != dualRoute) continue;
         if (component.viewId == svkapp::demo_ids::dualWebLeft) {
             preloadedLeft = component.preload;
             CHECK_NEAR(component.bounds.x, 0.0F, 0.001F);
         }
-        if (component.viewId == svkapp::demo_ids::dualWebRight) {
-            preloadedRight = component.preload;
-        }
     }
     CHECK(preloadedLeft);
-    CHECK(preloadedRight);
     CHECK(application->notifyPlatformPrepared(dualRoute));
     application->render(canvas, 3.10);
     CHECK(application->setWebDocumentHeight(dualRoute, svkapp::demo_ids::dualWebLeft, 1700.0F));
@@ -1159,7 +1146,7 @@ void testWebTransitionRouteIdentity() {
     CHECK(!application->setWebDocumentHeight(linkedRoute, svkapp::demo_ids::dualWebLeft, 1700.0F));
     application->render(canvas, 3.22);
     CHECK(application->transitioning());
-    CHECK(application->webComponents().size() == 4);
+    CHECK(application->webComponents().size() == 3);
     size_t linkedComponents = 0;
     size_t dualComponents = 0;
     for (const auto& component : application->webComponents()) {
@@ -1172,17 +1159,14 @@ void testWebTransitionRouteIdentity() {
                 CHECK(!component.preload);
                 CHECK_NEAR(component.bounds.x, 50.0F, 0.001F);
             }
-            if (component.viewId == svkapp::demo_ids::dualWebRight) {
-                CHECK(component.inputMode == svk::WebInputMode::Native);
-            }
         }
     }
     CHECK(linkedComponents == 2);
-    CHECK(dualComponents == 2);
+    CHECK(dualComponents == 1);
 
     application->render(canvas, 3.40);
     CHECK(!application->transitioning());
-    CHECK(application->webComponents().size() == 4);
+    CHECK(application->webComponents().size() == 3);
     size_t activeDual = 0;
     size_t retainedLinked = 0;
     for (const auto& component : application->webComponents()) {
@@ -1198,14 +1182,14 @@ void testWebTransitionRouteIdentity() {
             CHECK(!component.inputEnabled);
         }
     }
-    CHECK(activeDual == 2);
+    CHECK(activeDual == 1);
     CHECK(retainedLinked == 2);
     CHECK(application->setWebDocumentHeight(linkedRoute, svkapp::demo_ids::linkedNewsWeb, 1800.0F));
 
     dispatchClick(*application, svkapp::demo_ids::dualWebBack, 4.0);
     application->render(canvas, 4.16);
     CHECK(application->transitioning());
-    CHECK(application->webComponents().size() == 4);
+    CHECK(application->webComponents().size() == 3);
     for (const auto& component : application->webComponents()) {
         if (component.routeId == dualRoute && component.viewId == svkapp::demo_ids::dualWebLeft) {
             CHECK_NEAR(component.bounds.x, 350.0F, 0.001F);
@@ -1248,7 +1232,7 @@ void testWebPreloadHandshake() {
             CHECK(!component.inputEnabled);
         }
     }
-    CHECK(preloads == 2);
+    CHECK(preloads == 1);
     CHECK(!application->notifyPlatformPrepared(dualRoute + 100));
     application->render(canvas, 3.20);
     CHECK(application->transitionPreparing());

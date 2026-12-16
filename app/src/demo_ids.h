@@ -26,10 +26,8 @@ constexpr svk::ViewId linkedDrawerItemBase = 3200;
 constexpr svk::ViewId dualWebRoot = 4000;
 constexpr svk::ViewId dualWebBack = 4001;
 constexpr svk::ViewId dualWebLeft = 4002;
-constexpr svk::ViewId dualWebRight = 4003;
 constexpr svk::ViewId dualWebTitle = 4004;
 constexpr svk::ViewId dualWebBody = 4005;
 constexpr svk::ViewId dualWebTopBar = 4006;
-constexpr svk::ViewId dualWebDivider = 4007;
 
 } // namespace svkapp::demo_ids

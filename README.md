@@ -9,16 +9,16 @@ SVKApp 是一个计划跨三个平台的全新 App 框架与示例工程。框�
 - A：自绘首页，本地状态和两个导航 Button。
 - B：自绘详情，支持 Button 和系统返回，A 的状态在返回后保留。
 - C：多 View 联动页，包含 Header 收缩、三页分页、纵向滚动、惯性和右侧菜单；进入时 Tab 与正文位于屏幕下方，只显示 Tab，向上拖动后正文拉入顶部；资讯页加载线上沪锡 2701 持仓排行，自选页使用本地 HTML WebView，行情页保持自绘。
-- D：由 C 页菜单第一项进入，顶栏下方并列展示两个独立 WebView，左侧加载同一线上排行，右侧使用本地 HTML；支持 Button 和系统返回，返回 C 后保留菜单现场。
+- D：由 C 页菜单第一项进入，顶栏下方全宽展示同一线上排行 WebView；支持 Button 和系统返回，返回 C 后保留菜单现场。
 - Host：直接运行同一套 C++ 页面，覆盖布局、点击取消、多指、导航恢复和 C/D 页交互。
 - Android：Kotlin Activity + JNI + Canvas 软件后端，输入和生命周期转发到 C++；真机已验证 A/B/C、状态恢复、菜单、分页、滚动、前后台及连续 20 次 A/B 往返。
-- 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复；C 页线上排行已验证图表加载与滚动至第 20 名，D 页已验证从 C 菜单进入、线上/本地 Web 同屏和 Button 返回。
+- 鸿蒙：ArkTS Ability/Canvas/Web + N-API，使用 `LengthMetricsUnit.PX` 和 `displaySync` 执行同一套 C++ 绘制和交互逻辑；Mate 60 Pro 真机已验证资讯 Web、滚动、分页、菜单连续开关、返回和前后台恢复；C 页线上排行已验证图表加载与滚动至第 20 名，D 页已验证从 C 菜单进入、线上 Web 展示和 Button 返回。
 
-当前已实现 Android、鸿蒙双端构建链路。C 页由 C++ 统一锁定手势方向。资讯图表保留点击和横滑，普通区域横滑分页，纵拖依次联动 Header 与正文。双端按同一帧的几何裁剪网页，线上资讯用固定视口滚动，本地自选使用整页平移。D 页验证同一 Scene 内两个 Web 组件的同帧布局与独立实例管理。其他 Scene 同样可以创建 `svk::WebView`，复用平台实例的创建和生命周期管理。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
+当前已实现 Android、鸿蒙双端构建链路。C 页由 C++ 统一锁定手势方向。资讯图表保留点击和横滑，普通区域横滑分页，纵拖依次联动 Header 与正文。双端按同一帧的几何裁剪网页，线上资讯用固定视口滚动，本地自选使用整页平移。D 页验证全宽 Web 组件的布局与独立实例管理。其他 Scene 同样可以创建一个或多个 `svk::WebView`，复用平台实例的创建和生命周期管理。第三平台、GPU/Vulkan 和多物理 Surface 尚未实现。设备验证结果与未验证事项在当次交付摘要中明确记录，不把构建成功等同于真机通过。
 
 平台 Web 资源按 Route 生命周期管理：Push 到目标位置含可见 Web 节点的新 Route 时，先进入准备阶段，由宿主隐藏创建并按 `preload` 描述开始加载，确认后（或 300ms 超时后）才启动 240ms 转场；仍留在导航栈中的被覆盖 Route 保留已创建的 Web 实例，Pop 返回时直接复用，不再重新加载。该路径已在 Android 真机验证 C/D 往返和重复进入。
 
-页面组合已提取 `Column`、`Row`、`Stack` 和 app 共享 `AppTopBar`，D 页通过权重分栏组合两个 Web。C 页的分页、偏移边界和惯性分别由 core 的 `PagerModel`、`ScrollModel`、`FlingModel` 提供，EntryReveal、Header 联动和 Web 手势归属仍作为 C 页策略保留。抽屉由 Scene 级 `DrawerView` 统一处理，C 页只声明位置、顶部偏移、标题和菜单项。
+页面组合已提取 `Column`、`Row`、`Stack` 和 app 共享 `AppTopBar`，D 页通过全宽正文承载一个线上 Web。C 页的分页、偏移边界和惯性分别由 core 的 `PagerModel`、`ScrollModel`、`FlingModel` 提供，EntryReveal、Header 联动和 Web 手势归属仍作为 C 页策略保留。抽屉由 Scene 级 `DrawerView` 统一处理，C 页只声明位置、顶部偏移、标题和菜单项。
 
 设计与实施文档：
 
@@ -87,7 +87,7 @@ app/
   src/home_scene.h/.cpp       A 首页及本地状态
   src/detail_scene.h/.cpp     B 详情页
   src/linked_scene.h/.cpp     C 联动页、资讯/自选 HTML 和共享交互状态
-  src/dual_web_scene.h/.cpp   D 顶栏与左右并列 WebView
+  src/dual_web_scene.h/.cpp   D 顶栏与全宽线上 WebView
 core/                        Canvas、ViewTree、Web 组件描述、输入、Scene 和 Navigator
 platform/android/            Kotlin 宿主、JNI、Canvas 后端、WebView 和 Android 构建
 platform/harmony/            ArkTS 宿主、N-API、PX Canvas 后端、Web 组件和 HAP 构建
