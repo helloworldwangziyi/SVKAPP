@@ -14,6 +14,10 @@ Application::Application(AppConfig config)
     : config_(std::move(config)), navigator_(*this), input_(config_.density) {}
 
 Application::~Application() {
+    if (structureRoot_ != nullptr) {
+        structureRoot_->setStructureListener(nullptr);
+        structureRoot_ = nullptr;
+    }
     input_.cancel();
 }
 
@@ -116,7 +120,7 @@ bool Application::render(Canvas& canvas, double timeSeconds, Canvas* overlayCanv
         std::vector<RouteId> activeRoutes;
         const float width = std::max(0.0F, viewportWidth_);
         const float progress = transition->progress;
-        const bool push = transition->kind == TransitionKind::Push;
+        const bool push = transition->kind != TransitionKind::Pop;
         // 两页全宽首尾相接，避免系统 Web 与另一页主 Canvas 在重叠区域产生交叉层级。
         const float outgoingX = push ? -width * progress : width * progress;
         const float incomingX = push ? width * (1.0F - progress) : -width * (1.0F - progress);
@@ -171,6 +175,10 @@ void Application::requestFrame() {
 
 void Application::pushScene(std::unique_ptr<Scene> scene) {
     navigator_.requestPush(std::move(scene));
+}
+
+void Application::replaceScene(std::unique_ptr<Scene> scene) {
+    navigator_.requestReplace(std::move(scene));
 }
 
 void Application::popScene() {
@@ -321,7 +329,16 @@ bool Application::notifyPlatformPrepared(RouteId routeId) {
 
 void Application::syncInputRoot() {
     Scene* scene = navigator_.current();
-    input_.setRoot(scene == nullptr ? nullptr : &scene->root());
+    View* root = scene == nullptr ? nullptr : &scene->root();
+    if (structureRoot_ != root) {
+        if (structureRoot_ != nullptr) structureRoot_->setStructureListener(nullptr);
+        structureRoot_ = root;
+        if (structureRoot_ != nullptr) {
+            structureRoot_->setTextMeasurer(config_.measureText);
+            structureRoot_->setStructureListener([this] { input_.cancel(clockSeconds_); });
+        }
+    }
+    input_.setRoot(root);
     input_.setOverlay(scene == nullptr ? nullptr : scene->drawer());
 }
 

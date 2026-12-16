@@ -148,6 +148,10 @@ ViewTree 是一棵保留节点树，不是 Flutter 三棵树，也不是平台�
 
 通用组合能力由 `Column`、`Row` 和 `Stack` 提供；`Row` 与 `Column` 分别在水平、垂直方向支持 margin、spacing 和 weight 分配。App 共享的 `AppTopBar` 位于 app 控件层，不进入 core 的业务无关接口。
 
+`ViewGroup` 支持在指定位置插入、移除和重排直接子节点。Application 在当前输入根上监听结构变化，先取消目标输入会话，再允许树修改；移除的 Web 节点从下一帧快照消失，由平台销毁实例。`ListView` 将同一组操作转发给内部条目容器。
+
+`TextView` 通过 `AppConfig::measureText` 使用平台实际单行文本宽度，测量器沿 ViewTree 传递并覆盖后续插入的节点。平台只提供同步测量，不在布局阶段启动异步任务。
+
 `ScrollView` 是通用纵向滚动容器，支持自绘内容平移与平台组件固定视口两种模式，并统一处理滚动边界、手势、惯性、滚动条和暂停后的偏移恢复。`ListView` 通过内部 `Column` 组合保留条目，首版不做条目回收或虚拟化。`PagerView` 统一处理分页几何、可见页绘制、横向手势和选页动画；底层 `ScrollModel`、`FlingModel`、`PagerModel` 仍只保存平台无关状态，不拥有平台组件。
 
 `InputDispatcher` 在 Move 时按祖先顺序询问手势拦截：纵向滚动由 `ScrollView` 接管，横向分页由 `PagerView` 接管；切换目标时先取消原子节点手势，再补发本次 Down，保证按钮点击与拖动不会同时生效。Scene 统一递归推进 ViewTree 的动画、帧需求和暂停，不需要页面逐项驱动容器。
@@ -296,7 +300,7 @@ C 页继续拥有 EntryReveal、Header 与页内滚动的消费顺序及 Web 手
 
 ### 9.1 导航事务
 
-Navigator 是导航结果的唯一写入者，至少提供 push、pop、replace 的明确语义。当前 push/pop 转场按以下顺序执行：
+Navigator 是导航结果的唯一写入者，至少提供 push、pop、replace 的明确语义。当前 push/pop/replace 转场按以下顺序执行：
 
 1. 校验目标、参数、当前状态和重复操作。
 2. 分配 RouteId 和 transitionGeneration。
@@ -325,12 +329,12 @@ Navigator 是导航结果的唯一写入者，至少提供 push、pop、replace 
 
 ### 9.3 转场路径
 
-- 当前 push/pop 使用 core 持有的 240ms 单时钟转场，逻辑 Route 在开始时确定，视觉生命周期在终点落定。
+- 当前 push/pop/replace 使用 core 持有的 240ms 单时钟转场，逻辑 Route 在开始时确定，视觉生命周期在终点落定；replace 保持栈深度不变，并为新 Scene 分配新 RouteId。
 - 纯自绘 Scene 复用同一根绘制目标，core 对两个 Scene 根生成成对的平移命令。
 - 含系统组件的 Scene 也由 core 提供唯一进度；平台只执行 Canvas 平移并同步对应 Route 的 Web 几何，不启动第二个平台动画。
 - 两页使用全宽首尾相接的位移，避免单一主 Canvas 与系统 Web 层在重叠区域产生交叉层级。
 - 转场时新旧 Scene 均保持有效，Application 统一拦截页面输入，只有目标 Scene 执行帧回调。
-- Web 实例和异步高度回调使用 RouteId + ViewId 区分；Pop 的 Route 完成销毁后拒绝迟到回调。
+- Web 实例和异步高度回调使用 RouteId + ViewId 区分；Pop/Replace 的 Route 完成销毁后拒绝迟到回调。
 - 系统返回、前后台或异常时间戳跳过动画时，也必须通过同一完成路径落定导航并释放该释放的资源。
 - 后续若改用平台 SceneHost 根容器转场，同一次转场仍只能选择一个执行源，不得同时移动 Scene 根和 SceneHost 根。
 - Push 到目标位置含可见平台组件的新 Route 时，转场先进入准备阶段：进度保持 0，离场画面不变，只为入场 Route 提交目标布局的 `preload` 平台组件描述。宿主创建并隐藏实例、开始加载后调用统一确认入口；core 收到确认后在下一帧启动动画，最长等待 300ms 作为兜底。准备期间页面输入继续被统一拦截。

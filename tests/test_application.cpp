@@ -1,5 +1,6 @@
 #include "demo_ids.h"
 #include "demo_urls.h"
+#include "dual_web_scene.h"
 #include "linked_scene.h"
 #include "svkapp/create_application.h"
 #include "svk/drawer.h"
@@ -9,6 +10,7 @@
 #include "svk/scroll_view.h"
 #include "svk/web_view.h"
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -146,6 +148,113 @@ private:
     svk::Column root_;
     std::vector<std::string>& events_;
 };
+
+void testDynamicViewTreeCancelsInputAndRemovesWeb() {
+    std::vector<std::string> events;
+    Application application(svk::AppConfig{});
+    auto scene = std::make_unique<ProbeScene>("dynamic", events);
+    auto* root = static_cast<svk::ViewGroup*>(&scene->root());
+    int clicks = 0;
+    auto button = std::make_unique<svk::Button>(77, "删除", 16.0F);
+    button->layoutParams().width = svk::Dimension::fixed(120.0F);
+    button->layoutParams().height = svk::Dimension::fixed(48.0F);
+    button->setOnClick([&clicks] { ++clicks; });
+    auto* buttonView = button.get();
+    root->addChild(std::move(button));
+    root->addChild(std::make_unique<svk::WebView>(99, "<p>动态节点</p>"));
+    application.setInitialScene(std::move(scene));
+    application.setViewport(400.0F, 800.0F, svk::Insets{});
+    Canvas canvas;
+    application.render(canvas, 0.0);
+    CHECK(application.webComponents().size() == 1);
+
+    dispatchClick(application, 77, 1.0);
+    CHECK(clicks == 1);
+    pointer(application, PointerAction::Down, 60.0F, 24.0F, 2.0);
+    CHECK(buttonView->pressed());
+    auto removed = root->removeChild(77);
+    CHECK(removed != nullptr);
+    CHECK(!buttonView->pressed());
+    CHECK(removed->parent() == nullptr);
+    CHECK(!application.dispatchPointer(PointerEvent{PointerAction::Up, 0, {60.0F, 24.0F}, 2.04}));
+    CHECK(clicks == 1);
+    CHECK(root->removeChild(1000) == nullptr);
+
+    root->insertChild(root->children().size(), std::move(removed));
+    CHECK(root->moveChild(77, 0));
+    CHECK(root->children().front()->id() == 77);
+    CHECK(application.findView(77) == buttonView);
+    CHECK(root->removeChild(99) != nullptr);
+    application.render(canvas, 3.0);
+    CHECK(application.webComponents().empty());
+}
+
+void testTextMeasurementInjection() {
+    svk::AppConfig config;
+    bool boldSeen = false;
+    config.measureText = [&boldSeen](const std::string&, float textSize, bool bold) {
+        boldSeen = boldSeen || bold;
+        return textSize * 6.0F;
+    };
+    std::vector<std::string> events;
+    Application application(std::move(config));
+    auto scene = std::make_unique<ProbeScene>("text", events);
+    auto* root = static_cast<svk::ViewGroup*>(&scene->root());
+    auto* text = static_cast<svk::TextView*>(&root->addChild(
+        std::make_unique<svk::TextView>(60, "中文", 20.0F)));
+    application.setInitialScene(std::move(scene));
+    application.setViewport(400.0F, 800.0F, svk::Insets{});
+    Canvas canvas;
+    application.render(canvas, 0.0);
+    CHECK_NEAR(text->measuredSize().width, 120.0F, 0.001F);
+
+    auto bold = std::make_unique<svk::TextView>(61, "粗体", 20.0F);
+    bold->setBold(true);
+    auto* boldView = bold.get();
+    root->insertChild(0, std::move(bold));
+    application.render(canvas, 1.0);
+    CHECK_NEAR(boldView->measuredSize().width, 120.0F, 0.001F);
+    CHECK(boldSeen);
+}
+
+void testReplaceNavigation() {
+    std::vector<std::string> events;
+    Application application(svk::AppConfig{});
+    application.setInitialScene(std::make_unique<ProbeScene>("A", events));
+    application.setViewport(400.0F, 800.0F, svk::Insets{});
+    Canvas canvas;
+    application.render(canvas, 0.0);
+    application.pushScene(std::make_unique<ProbeScene>("B", events));
+    application.render(canvas, 1.0);
+    application.render(canvas, 1.3);
+    CHECK(application.routeCount() == 2);
+    const auto replacedRoute = application.currentRouteId();
+
+    events.clear();
+    application.replaceScene(std::make_unique<ProbeScene>("C", events));
+    application.render(canvas, 2.0);
+    CHECK(application.routeCount() == 2);
+    CHECK(application.activeScene()->name() == "C");
+    CHECK(application.currentRouteId() != replacedRoute);
+    application.render(canvas, 2.3);
+    CHECK(application.activeScene()->name() == "C");
+    CHECK(application.routeCount() == 2);
+    CHECK(std::find(events.begin(), events.end(), "B:pause") != events.end());
+    CHECK(std::find(events.begin(), events.end(), "B:stop") != events.end());
+    CHECK(std::find(events.begin(), events.end(), "B:destroy") != events.end());
+    CHECK(std::find(events.begin(), events.end(), "C:start") != events.end());
+    CHECK(std::find(events.begin(), events.end(), "C:resume") != events.end());
+
+    CHECK(application.handleBack());
+    application.render(canvas, 3.0);
+    application.render(canvas, 3.3);
+    CHECK(application.routeCount() == 1);
+    CHECK(application.activeScene()->name() == "A");
+
+    Application empty(svk::AppConfig{});
+    empty.replaceScene(std::make_unique<ProbeScene>("ignored", events));
+    CHECK(empty.routeCount() == 0);
+}
 
 void testColumnLayout() {
     svk::Column root(1);
@@ -521,8 +630,8 @@ void testTransitionFramesAndInputGate() {
 }
 
 void testTransitionLifecycleAndInterruption() {
-    Application application(svk::AppConfig{});
     std::vector<std::string> events;
+    Application application(svk::AppConfig{});
     application.setInitialScene(std::make_unique<ProbeScene>("A", events));
     application.setViewport(400.0F, 800.0F, svk::Insets{});
     Canvas canvas;
@@ -1105,6 +1214,34 @@ void testDualWebNavigationAndLayout() {
     CHECK(application->routeCount() == 2);
 }
 
+void testReplaceWebTransition() {
+    auto application = makeApplication();
+    Canvas canvas;
+    click(*application, svkapp::demo_ids::homeLinked, 1.0);
+    application->render(canvas, 1.10);
+    const auto replacedRoute = application->currentRouteId();
+    application->replaceScene(std::make_unique<svkapp::DualWebScene>(application->density()));
+    application->render(canvas, 2.0);
+    CHECK(application->routeCount() == 2);
+    CHECK(application->transitionPreparing());
+    const auto incomingRoute = application->currentRouteId();
+    CHECK(incomingRoute != replacedRoute);
+    CHECK(application->notifyPlatformPrepared(incomingRoute));
+    application->render(canvas, 2.01);
+    application->render(canvas, 2.31);
+    CHECK(!application->transitioning());
+    CHECK(application->activeScene()->name() == "dual_web");
+    CHECK(application->webComponents().size() == 1);
+    for (const auto& component : application->webComponents()) {
+        CHECK(component.routeId == incomingRoute);
+    }
+    CHECK(application->handleBack());
+    application->render(canvas, 3.0);
+    application->render(canvas, 3.3);
+    CHECK(application->routeCount() == 1);
+    CHECK(application->webComponents().empty());
+}
+
 void testWebTransitionRouteIdentity() {
     auto application = makeApplication();
     Canvas canvas;
@@ -1279,6 +1416,9 @@ void testLifecycleCancelsInput() {
 
 int main() {
     const std::vector<std::pair<std::string, std::function<void()>>> tests{
+        {"Dynamic ViewTree cancels input and removes Web", testDynamicViewTreeCancelsInputAndRemovesWeb},
+        {"Text measurement injection", testTextMeasurementInjection},
+        {"Replace navigation", testReplaceNavigation},
         {"Column layout", testColumnLayout},
         {"Row layout", testRowLayout},
         {"Pager model", testPagerModel},
@@ -1301,6 +1441,7 @@ int main() {
         {"Web gesture ownership", testWebGestureOwnership},
         {"Remote Web content height", testRemoteWebContentHeight},
         {"Dual Web navigation and layout", testDualWebNavigationAndLayout},
+        {"Replace Web transition", testReplaceWebTransition},
         {"Web transition Route identity", testWebTransitionRouteIdentity},
         {"Web preload handshake", testWebPreloadHandshake},
         {"Lifecycle cancels input", testLifecycleCancelsInput},

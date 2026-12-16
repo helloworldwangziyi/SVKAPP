@@ -13,6 +13,8 @@
 namespace svk {
 
 using ViewId = uint64_t;
+// UI 线程同步返回单行文本的实际物理像素宽度；非有限结果由 TextView 使用内置近似值降级。
+using TextMeasurer = std::function<float(const std::string&, float, bool)>;
 
 enum DirtyFlags : uint8_t {
     DirtyNone = 0,
@@ -57,6 +59,10 @@ public:
     void setInteractive(bool interactive);
     // Scene 通常只在根节点设置监听；dirty 沿 parent_ 上传到根后触发一次帧请求。
     void setInvalidationListener(std::function<void()> listener);
+    // Application 只在当前输入根上设置结构监听；回调在节点移除或重排前同步执行。
+    void setStructureListener(std::function<void()> listener);
+    // Application 在绑定根节点时注入，ViewGroup 同步到现有及后续插入的子树。
+    virtual void setTextMeasurer(TextMeasurer measurer);
     void requestLayout();
     void invalidate();
 
@@ -89,6 +95,7 @@ protected:
     virtual void onDraw(Canvas&) const {}
     virtual Color backgroundForDraw() const { return background_; }
     void markDirty(uint8_t flags);
+    void notifyStructureChanged();
 
     ViewGroup* parent_ = nullptr;
     LayoutParams layoutParams_;
@@ -98,6 +105,7 @@ protected:
     float cornerRadius_ = 0.0F;
     bool visible_ = true;
     bool interactive_ = true;
+    TextMeasurer textMeasurer_;
 
 private:
     friend class ViewGroup;
@@ -105,6 +113,7 @@ private:
     ViewId id_;
     uint8_t dirtyFlags_ = DirtyLayout | DirtyPaint;
     std::function<void()> invalidationListener_;
+    std::function<void()> structureListener_;
 };
 
 // 子节点顺序同时决定布局遍历、绘制层级和 Web 合成顺序；命中测试按相反顺序执行。
@@ -113,9 +122,16 @@ public:
     explicit ViewGroup(ViewId id) : View(id) {}
 
     // 接管非空 child，返回借用引用；该子节点被移除或父节点销毁后失效。
+    // 空指针抛出 std::invalid_argument；index 大于当前子节点数时抛出 std::out_of_range。
     View& addChild(std::unique_ptr<View> child);
+    View& insertChild(size_t index, std::unique_ptr<View> child);
+    // 只操作直接子节点。移除前取消当前根上的输入会话，返回被移除节点的所有权；不存在时返回 nullptr。
+    std::unique_ptr<View> removeChild(ViewId id);
+    // 将直接子节点移动到 [0, size) 的目标下标；不存在返回 false，越界抛出 std::out_of_range。
+    bool moveChild(ViewId id, size_t index);
     const std::vector<std::unique_ptr<View>>& children() const { return children_; }
 
+    void setTextMeasurer(TextMeasurer measurer) override;
     Size measure(const Constraints& constraints) override;
     void draw(Canvas& canvas) const override;
     void drawOverlay(Canvas& canvas) const override;
@@ -173,7 +189,8 @@ public:
     void layout(const Rect& frame) override;
 };
 
-// Demo 级单行文本：measure 使用确定性近似宽度，平台后端负责实际字体、基线和裁剪。
+// 单行文本：优先使用 AppConfig 注入的平台实际宽度，未注入或测量失败时用确定性近似值降级。
+// 平台后端负责实际字体、基线和裁剪；core 不提供换行或富文本排版。
 class TextView : public View {
 public:
     TextView(ViewId id, std::string text, float textSize);

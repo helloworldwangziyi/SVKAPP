@@ -22,6 +22,7 @@ public:
     virtual void requestFrame() = 0;
     // 接管 Scene 所有权，实际导航延迟到 Navigator 的提交边界。
     virtual void pushScene(std::unique_ptr<Scene> scene) = 0;
+    virtual void replaceScene(std::unique_ptr<Scene> scene) = 0;
     virtual void popScene() = 0;
 };
 
@@ -72,6 +73,10 @@ public:
     void navigateTo(Args&&... args) {
         runtime()->pushScene(std::make_unique<T>(std::forward<Args>(args)...));
     }
+    template<typename T, typename... Args>
+    void navigateReplace(Args&&... args) {
+        runtime()->replaceScene(std::make_unique<T>(std::forward<Args>(args)...));
+    }
     void navigateBack() { runtime()->popScene(); }
 
 protected:
@@ -97,7 +102,7 @@ struct Route {
     std::unique_ptr<Scene> scene;
 };
 
-enum class TransitionKind { Push, Pop };
+enum class TransitionKind { Push, Pop, Replace };
 
 // 快照中的 Scene 指针仅在当前 UI 调用内借用；推进、完成或开始下一次导航后失效。
 struct TransitionSnapshot {
@@ -121,6 +126,8 @@ public:
     void setInitial(std::unique_ptr<Scene> scene);
     // 空 scene 被忽略。待提交意图只有一个槽位，新意图覆盖旧意图，避免连续点击无界积压。
     void requestPush(std::unique_ptr<Scene> scene);
+    // 用新 Route 替换栈顶，栈深度不变；空栈或空 scene 忽略。转场结束后销毁被替换 Scene。
+    void requestReplace(std::unique_ptr<Scene> scene);
     void requestPop();
     // 在输入或帧边界以宿主时钟开始转场并确定逻辑 Route；返回逻辑栈是否变化。
     bool applyPending(double timeSeconds);
@@ -148,7 +155,7 @@ public:
     const std::vector<std::unique_ptr<Route>>& routeStack() const { return routes_; }
 
 private:
-    enum class Pending { None, Push, Pop };
+    enum class Pending { None, Push, Pop, Replace };
 
     struct Transition {
         TransitionSnapshot snapshot;
@@ -157,7 +164,7 @@ private:
         // 入场 Route 含目标位置可见的平台组件时必须等待宿主创建完成或超时跳过。
         bool preparing = false;
         bool incomingPrepared = false;
-        // Pop 在动画结束前继续拥有已逻辑出栈的 Route；Push 的离场 Route 仍在 routes_ 中。
+        // Pop/Replace 的离场 Route 由 removed 持有到转场结束；Push 的离场 Route 仍在 routes_ 中。
         std::unique_ptr<Route> removed;
     };
 

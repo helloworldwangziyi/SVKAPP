@@ -245,6 +245,18 @@ View& ListView::addItem(std::unique_ptr<View> item) {
     return items_->addChild(std::move(item));
 }
 
+View& ListView::insertItem(size_t index, std::unique_ptr<View> item) {
+    return items_->insertChild(index, std::move(item));
+}
+
+std::unique_ptr<View> ListView::removeItem(ViewId id) {
+    return items_->removeChild(id);
+}
+
+bool ListView::moveItem(ViewId id, size_t index) {
+    return items_->moveChild(id, index);
+}
+
 void ListView::setPadding(Insets padding) {
     items_->setPadding(padding);
 }

@@ -91,6 +91,9 @@ public:
     ListView(ViewId id, ViewId contentId, float density);
 
     View& addItem(std::unique_ptr<View> item);
+    View& insertItem(size_t index, std::unique_ptr<View> item);
+    std::unique_ptr<View> removeItem(ViewId id);
+    bool moveItem(ViewId id, size_t index);
     void setPadding(Insets padding);
     void setSpacing(float spacing);
 

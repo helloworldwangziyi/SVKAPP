@@ -22,6 +22,7 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
         },
     )
     private val choreographer = Choreographer.getInstance()
+    private val textMeasurer = TextMeasurer()
     private var nativePointer = 0L
     private var running = false
     private var frameScheduled = false
@@ -106,6 +107,9 @@ class SceneHostLayout(context: Context) : FrameLayout(context) {
             choreographer.postFrameCallback(frameCallback)
         }
     }
+
+    fun measureText(text: String, textSize: Float, bold: Boolean): Float =
+        textMeasurer.measure(text, textSize, bold)
 
     fun beginWebFrame() = webComponents.beginFrame()
 

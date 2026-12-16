@@ -5,13 +5,16 @@ import { WebComponentState } from './WebComponentHost';
 export class FrameHost {
   private frameCallback: () => void;
   private syncWebCallback: (states: WebComponentState[]) => void;
+  private measureTextCallback: (text: string, textSize: number, bold: boolean) => number;
 
   constructor(
     frameCallback: () => void,
     syncWebCallback: (states: WebComponentState[]) => void,
+    measureTextCallback: (text: string, textSize: number, bold: boolean) => number,
   ) {
     this.frameCallback = frameCallback;
     this.syncWebCallback = syncWebCallback;
+    this.measureTextCallback = measureTextCallback;
   }
 
   requestFrame(): void {
@@ -20,6 +23,10 @@ export class FrameHost {
 
   syncWebViews(states: WebComponentState[]): void {
     this.syncWebCallback(states);
+  }
+
+  measureText(text: string, textSize: number, bold: boolean): number {
+    return this.measureTextCallback(text, textSize, bold);
   }
 }
 

@@ -4,6 +4,7 @@
 #include "svkapp/create_application.h"
 #include "web_input.h"
 
+#include <cmath>
 #include <memory>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@ struct AndroidHost {
     jobject view = nullptr;
     jmethodID requestFrameMethod = nullptr;
     jmethodID scrollWebMethod = nullptr;
+    jmethodID measureTextMethod = nullptr;
     std::unique_ptr<svk::Application> application;
     svk::Canvas canvas;
     svk::Canvas overlayCanvas;
@@ -38,9 +40,13 @@ struct AndroidHost {
         jclass type = env->GetObjectClass(hostView);
         requestFrameMethod = env->GetMethodID(type, "requestFrame", "()V");
         scrollWebMethod = env->GetMethodID(type, "syncWebScroll", "(JJFF)V");
+        measureTextMethod = env->GetMethodID(type, "measureText", "(Ljava/lang/String;FZ)F");
         env->DeleteLocalRef(type);
         svk::AppConfig config;
         config.density = density;
+        config.measureText = [this](const std::string& text, float textSize, bool bold) {
+            return measureText(text, textSize, bold);
+        };
         config.requestFrame = [this] { requestFrame(); };
         // Android 只提供 AppConfig；首页和全部公共页面均由跨平台入口装配。
         application = svkapp::createApplication(std::move(config));
@@ -53,6 +59,25 @@ struct AndroidHost {
         if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
             env->DeleteGlobalRef(view);
         }
+    }
+
+    float measureText(const std::string& text, float textSize, bool bold) {
+        if (vm == nullptr || view == nullptr || measureTextMethod == nullptr) return NAN;
+        JNIEnv* env = nullptr;
+        if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return NAN;
+        jstring value = env->NewStringUTF(text.c_str());
+        if (value == nullptr) {
+            env->ExceptionClear();
+            return NAN;
+        }
+        const jfloat width = env->CallFloatMethod(view, measureTextMethod, value, textSize, bold);
+        env->DeleteLocalRef(value);
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            return NAN;
+        }
+        return width;
     }
 
     void logRoute(const char* stage) {

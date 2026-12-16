@@ -4,6 +4,7 @@
 #include "svkapp/create_application.h"
 #include "web_input.h"
 
+#include <cmath>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -15,6 +16,7 @@ namespace {
 constexpr uint32_t kLogDomain = 0x534B;
 constexpr const char* kLogTag = "SVKApp";
 
+double number(napi_env env, napi_value value);
 napi_value numberValue(napi_env env, double value);
 napi_value boolValue(napi_env env, bool value);
 
@@ -31,6 +33,9 @@ struct NapiHost {
         napi_create_reference(env, hostObject, 1, &frameHost);
         svk::AppConfig config;
         config.density = density;
+        config.measureText = [this](const std::string& text, float textSize, bool bold) {
+            return measureText(text, textSize, bold);
+        };
         config.requestFrame = [this] { requestFrame(); };
         application = svkapp::createApplication(std::move(config));
         logRoute("create");
@@ -49,6 +54,20 @@ struct NapiHost {
             frameHost = nullptr;
         }
         OH_LOG_Print(LOG_APP, LOG_INFO, kLogDomain, kLogTag, "application destroyed");
+    }
+
+    float measureText(const std::string& text, float textSize, bool bold) {
+        if (destroyed || env == nullptr || frameHost == nullptr) return NAN;
+        napi_value host = nullptr;
+        napi_value callback = nullptr;
+        napi_value result = nullptr;
+        napi_get_reference_value(env, frameHost, &host);
+        napi_get_named_property(env, host, "measureText", &callback);
+        napi_value value = nullptr;
+        napi_create_string_utf8(env, text.c_str(), NAPI_AUTO_LENGTH, &value);
+        napi_value args[] = {value, numberValue(env, textSize), boolValue(env, bold)};
+        const napi_status status = napi_call_function(env, host, callback, 3, args, &result);
+        return status == napi_ok ? static_cast<float>(number(env, result)) : NAN;
     }
 
     void requestFrame() {

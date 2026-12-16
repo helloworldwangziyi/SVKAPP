@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 namespace svk {
@@ -48,6 +49,16 @@ void View::setInvalidationListener(std::function<void()> listener) {
     invalidationListener_ = std::move(listener);
 }
 
+void View::setStructureListener(std::function<void()> listener) {
+    structureListener_ = std::move(listener);
+}
+
+void View::setTextMeasurer(TextMeasurer measurer) {
+    if (!textMeasurer_ && !measurer) return;
+    textMeasurer_ = std::move(measurer);
+    markDirty(DirtyLayout | DirtyPaint);
+}
+
 void View::requestLayout() {
     markDirty(DirtyLayout);
 }
@@ -65,6 +76,14 @@ void View::markDirty(uint8_t flags) {
         parent_->markDirty(flags);
     } else if (invalidationListener_) {
         invalidationListener_();
+    }
+}
+
+void View::notifyStructureChanged() {
+    if (parent_ != nullptr) {
+        parent_->notifyStructureChanged();
+    } else if (structureListener_) {
+        structureListener_();
     }
 }
 
@@ -127,10 +146,50 @@ void View::clearDirty() {
 }
 
 View& ViewGroup::addChild(std::unique_ptr<View> child) {
+    return insertChild(children_.size(), std::move(child));
+}
+
+View& ViewGroup::insertChild(size_t index, std::unique_ptr<View> child) {
+    if (child == nullptr) throw std::invalid_argument("View child must not be null");
+    if (index > children_.size()) throw std::out_of_range("View child index out of range");
+    notifyStructureChanged();
     child->parent_ = this;
-    children_.push_back(std::move(child));
+    if (textMeasurer_) child->setTextMeasurer(textMeasurer_);
+    auto& result = *child;
+    children_.insert(children_.begin() + index, std::move(child));
     markDirty(DirtyLayout | DirtyPaint);
-    return *children_.back();
+    return result;
+}
+
+std::unique_ptr<View> ViewGroup::removeChild(ViewId id) {
+    const auto it = std::find_if(children_.begin(), children_.end(),
+                                 [id](const auto& child) { return child->id() == id; });
+    if (it == children_.end()) return nullptr;
+    notifyStructureChanged();
+    auto result = std::move(*it);
+    children_.erase(it);
+    result->parent_ = nullptr;
+    markDirty(DirtyLayout | DirtyPaint);
+    return result;
+}
+
+bool ViewGroup::moveChild(ViewId id, size_t index) {
+    if (index >= children_.size()) throw std::out_of_range("View child index out of range");
+    const auto it = std::find_if(children_.begin(), children_.end(),
+                                 [id](const auto& child) { return child->id() == id; });
+    if (it == children_.end()) return false;
+    if (static_cast<size_t>(it - children_.begin()) == index) return true;
+    notifyStructureChanged();
+    auto child = std::move(*it);
+    children_.erase(it);
+    children_.insert(children_.begin() + index, std::move(child));
+    markDirty(DirtyLayout | DirtyPaint);
+    return true;
+}
+
+void ViewGroup::setTextMeasurer(TextMeasurer measurer) {
+    View::setTextMeasurer(measurer);
+    for (auto& child : children_) child->setTextMeasurer(measurer);
 }
 
 Size ViewGroup::measure(const Constraints& constraints) {
@@ -395,10 +454,12 @@ void TextView::setBold(bool bold) {
 }
 
 Size TextView::measure(const Constraints& constraints) {
-    const Size desired{
-        static_cast<float>(text_.size()) * textSize_ * 0.55F,
-        textSize_ * 1.45F,
-    };
+    float textWidth = static_cast<float>(text_.size()) * textSize_ * 0.55F;
+    if (textMeasurer_) {
+        const float measured = textMeasurer_(text_, textSize_, bold_);
+        if (std::isfinite(measured)) textWidth = std::max(0.0F, measured);
+    }
+    const Size desired{textWidth, textSize_ * 1.45F};
     measuredSize_ = Size{
         resolve(layoutParams_.width, constraints.minWidth, constraints.maxWidth, desired.width),
         resolve(layoutParams_.height, constraints.minHeight, constraints.maxHeight, desired.height),

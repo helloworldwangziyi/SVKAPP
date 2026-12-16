@@ -72,9 +72,9 @@ Android 构建基线已经确定：AGP 8.5.2、Kotlin 2.0.0、Gradle 8.9、JDK 1
 
 ### 2.4 文本和资源
 
-首版只提供平台字体执行的单行、裁剪文本，支持字号、颜色、对齐和粗体；C++ 不做完整文本测量、换行、复杂整形、字体回退或富文本。Demo 文案按这个边界控制长度。
+首版只提供平台字体执行的单行、裁剪文本，支持字号、颜色、对齐和粗体。`AppConfig::measureText` 在 UI 线程同步注入平台测量：Android 使用 `Paint.measureText`，鸿蒙使用 `MeasureText.measureText`，结果统一为物理像素；未注入或测量失败时才使用确定性近似宽度。core 不负责换行、复杂整形、字体回退或富文本。
 
-- 自定义字体、完整测量、换行、多语言与字体缩放留待后续实现。
+- 自定义字体、换行、多语言与字体缩放留待后续实现。
 - 首个 Demo 不依赖网络图片或复杂资源。
 - 不能把当前文本能力宣称为完整文本 UI。
 
@@ -91,7 +91,7 @@ C 页使用 C++ 自绘 View、Android/鸿蒙系统 WebView 和确定性本地条
 - C/D 页共用 app 层 `AppTopBar`。D 页使用 `Column` 组合顶栏与正文，正文使用带 weight 的 `Row` 全宽布置线上 Web；C 页使用 core 的 `PagerView` 组合三个页面，行情页使用 `ListView`，两个 Web 页使用固定视口的 `ScrollView`。容器统一管理分页几何、滚动边界、惯性、滚动条、动画帧和暂停；EntryReveal → Header → 页内滚动的顺序和单次横拖的 Web 手势归属仍是 C 页专属策略。抽屉由 Scene 持有的 `DrawerView` 统一实现，C 页只声明右侧位置、宽度、顶栏偏移、标题和菜单项；动画、遮罩、输入、关闭、返回和帧调度不进入页面代码。
 - 可预先确定高度的本地文档通过 `setDocumentHeight()` 启用整页平移。远程 URL 使用系统 Web 的内部滚动，初始高度为 0；Android 在文档可绘制后读取 WebView 原生纵向滚动范围与视口长度之差，加上视口高度回报给 core。页面加载、视口尺寸和 DOM 滚动范围变化触发复测，实际滚动按当前原生范围夹取。鸿蒙使用当前 DOM 的可滚动距离与布局视口宽度之比换算物理像素，避免 Web 刚创建时 `getPageHeight()` 读到过期尺寸。加载后 500 ms 仍未收到 DOM 尺寸时才读取系统高度。core 根据真实物理像素高度限制滚动范围，高度缩小时同步夹取已有偏移。返回 Route 重建 Web 时，`ScrollView` 保留暂停前的目标偏移，按当前实际高度限制显示位置，直到用户再次纵拖。
 - Android 用 `Choreographer` 的帧时间推进惯性。可见且尺寸不超过宿主的联动 URL WebView 启用 `offscreenPreRaster`，离开视口时关闭。仅 Web 偏移变动的帧复用主 Canvas，JNI 只同步可见 Web 的位置和内部滚动值，同帧更新 Overlay。Header、分页、菜单、视口或文档变化时恢复完整提交。
-- 菜单和滚动条绘制在独立的透明 Overlay 上。鸿蒙帧调度使用 `displaySync`，动画期间保持回调，静止时停止，请求范围为 30–120 Hz、期望 120 Hz。
+- 菜单和滚动条绘制在独立的透明 Overlay 上。鸿蒙帧调度使用 `displaySync`，动画期间保持回调，静止时停止，请求范围为 30–120 Hz、期望 120 Hz；页面 active 状态同时门控请求和渲染，隐藏后的 Web 高度回调不能重新启动帧调度。
 - Route push/pop 使用 core 持有的 240ms 单时钟全宽滑动。逻辑目标在输入或帧边界立即确定，双 Scene 画面在终点完成生命周期；Canvas、Overlay 和 Web 几何共用 easeOutCubic 进度。转场通过独立的 `inputEnabled=false` 拦截页面输入，不改写 Web 的交互模式和已注入脚本；返回、前后台和异常时间戳通过同一完成路径落定。
 - Push 到目标位置含可见 Web 节点的新 Route 时，转场先处于准备阶段：进度保持 0、输入继续被拦截，快照为入场 Route 输出目标布局的 `preload` 描述而不绘制它。宿主创建隐藏实例并开始加载后调用 `webViewsPrepared(routeId)`；core 只有收到匹配入场 Route 的确认才在下一帧启动动画。准备阶段最多等待 300ms 后自动开始，避免宿主异常时导航永久停住。Pop 直接开始动画，复用栈内保留的 Route Web 实例。
 - 本地 HTML 继续关闭 JavaScript；指定远程排行 URL 启用 JavaScript 和 DOM Storage（页面用 `localStorage` 缓存接口数据，Android WebView 与 ArkWeb 默认均不开启），双端声明 `INTERNET` 权限。鸿蒙 `loadData` 的 base/history 使用空占位，避免 HTML 中的 `#` 颜色值被当作 URL 片段。

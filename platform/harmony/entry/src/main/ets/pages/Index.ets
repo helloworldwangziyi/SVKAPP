@@ -1,5 +1,6 @@
 import display from '@ohos.display';
 import displaySync from '@ohos.graphics.displaySync';
+import measure from '@ohos.measure';
 import { CanvasRenderer } from '../host/CanvasRenderer';
 import { FrameHost, runtimeHost } from '../host/RuntimeHost';
 import { WebComponentEntry, WebComponentHost, WebComponentState, WebHit, WebInputMode } from '../host/WebComponentHost';
@@ -19,9 +20,11 @@ struct Index {
   private frameHost: FrameHost = new FrameHost(
     () => this.requestFrame(),
     (states: WebComponentState[]) => this.syncWebComponents(states),
+    (text: string, textSize: number, bold: boolean) => this.measureText(text, textSize, bold),
   );
   private webEntries: Map<string, WebComponentEntry> = new Map();
   private frameScheduled: boolean = false;
+  private pageActive: boolean = false;
   private areaWidth: number = 0;
   private areaHeight: number = 0;
   private activePointer: number = -1;
@@ -32,6 +35,7 @@ struct Index {
   @State private webComponents: WebComponentEntry[] = [];
 
   aboutToAppear(): void {
+    this.pageActive = true;
     this.frameSync.setExpectedFrameRateRange({ min: 30, max: 120, expected: 120 });
     this.frameSync.on('frame', this.frameCallback);
     runtimeHost.create(this.frameHost, display.getDefaultDisplaySync().densityPixels);
@@ -40,11 +44,13 @@ struct Index {
   }
 
   onPageShow(): void {
+    this.pageActive = true;
     runtimeHost.resume();
     this.requestFrame();
   }
 
   onPageHide(): void {
+    this.pageActive = false;
     this.activePointer = -1;
     this.webTouch = null;
     this.frameSync.stop();
@@ -53,6 +59,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.pageActive = false;
     this.frameSync.off('frame', this.frameCallback);
     this.frameSync.stop();
     this.webEntries.clear();
@@ -71,14 +78,28 @@ struct Index {
     }
   }
 
+  private measureText(text: string, textSize: number, bold: boolean): number {
+    try {
+      return vp2px(measure.measureText({
+        textContent: text,
+        fontSize: px2vp(textSize),
+        fontWeight: bold ? FontWeight.Bold : FontWeight.Regular,
+        maxLines: 1,
+      }));
+    } catch (error) {
+      console.error(`SVKApp text measure failed: ${JSON.stringify(error)}`);
+      return Number.NaN;
+    }
+  }
+
   private requestFrame(): void {
-    if (this.frameScheduled || !runtimeHost.hasApp()) return;
+    if (!this.pageActive || this.frameScheduled || !runtimeHost.hasApp()) return;
     this.frameScheduled = true;
     this.frameSync.start();
   }
 
   private renderFrame(): boolean {
-    if (!runtimeHost.hasApp()) return false;
+    if (!this.pageActive || !runtimeHost.hasApp()) return false;
     this.overlayRenderer.clear(this.areaWidth, this.areaHeight);
     return runtimeHost.render(this.renderer, this.overlayRenderer, Date.now() / 1000.0);
   }

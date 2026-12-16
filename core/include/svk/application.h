@@ -10,6 +10,8 @@ namespace svk {
 struct AppConfig {
     // 逻辑像素到物理像素的比例，主要用于手势阈值；布局尺寸仍全部由物理像素表达。
     float density = 1.0F;
+    // 平台在 UI 线程同步测量单行文本，参数为文本、物理像素字号和是否粗体。
+    TextMeasurer measureText;
     // 在 UI 线程调用。实现应合并请求并安排后续帧，不同步重入 render()。
     std::function<void()> requestFrame;
 };
@@ -42,6 +44,7 @@ public:
 
     void requestFrame() override;
     void pushScene(std::unique_ptr<Scene> scene) override;
+    void replaceScene(std::unique_ptr<Scene> scene) override;
     void popScene() override;
 
     // 以下指针和引用均为借用，当前 Route 或对应 View 销毁后失效。
@@ -80,6 +83,7 @@ private:
     AppConfig config_;
     Navigator navigator_;
     InputDispatcher input_;
+    View* structureRoot_ = nullptr;
     float viewportWidth_ = 0.0F;
     float viewportHeight_ = 0.0F;
     Insets safeInsets_;

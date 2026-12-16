@@ -89,6 +89,13 @@ void Navigator::requestPush(std::unique_ptr<Scene> scene) {
     runtime_.requestFrame();
 }
 
+void Navigator::requestReplace(std::unique_ptr<Scene> scene) {
+    if (scene == nullptr || routes_.empty()) return;
+    pendingScene_ = std::move(scene);
+    pending_ = Pending::Replace;
+    runtime_.requestFrame();
+}
+
 void Navigator::requestPop() {
     if (routes_.size() <= 1) return;
     pendingScene_.reset();
@@ -126,6 +133,28 @@ bool Navigator::applyPending(double timeSeconds) {
         } else {
             routes_.back()->scene->onResume();
         }
+        return true;
+    }
+
+    if (action == Pending::Replace) {
+        if (routes_.empty()) return false;
+        auto scene = std::move(pendingScene_);
+        auto replaced = std::move(routes_.back());
+        replaced->scene->pause();
+        scene->attachRuntime(&runtime_);
+        auto route = std::make_unique<Route>();
+        route->id = nextRouteId_++;
+        route->scene = std::move(scene);
+        route->scene->onStart();
+        routes_.back() = std::move(route);
+        transition_ = std::make_unique<Transition>();
+        transition_->startTime = timeSeconds;
+        transition_->prepareStartTime = timeSeconds;
+        transition_->preparing = true;
+        transition_->snapshot = TransitionSnapshot{
+            TransitionKind::Replace, replaced->scene.get(), routes_.back()->scene.get(),
+            replaced->id, routes_.back()->id, nextTransitionGeneration_++, 0.0F};
+        transition_->removed = std::move(replaced);
         return true;
     }
 
@@ -193,6 +222,7 @@ void Navigator::finishTransition() {
         completed->snapshot.incoming->onResume();
         return;
     }
+    // Pop 与 Replace 都在视觉终点关闭并释放离场 Route。
     completed->snapshot.outgoing->onStop();
     completed->removed.reset();
     completed->snapshot.incoming->onResume();
