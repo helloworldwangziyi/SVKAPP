@@ -12,6 +12,8 @@
 
 namespace svk {
 
+// View 的稳定语义身份，用于节点查找、输入诊断以及与 RouteId 组成平台资源键。
+// 它不表示对象地址、布局位置或导航实例；应用可用枚举为各自节点定义有意义的名称。
 using ViewId = uint64_t;
 // UI 线程同步返回单行文本的实际物理像素宽度；非有限结果由 TextView 使用内置近似值降级。
 using TextMeasurer = std::function<float(const std::string&, float, bool)>;

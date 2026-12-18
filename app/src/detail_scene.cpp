@@ -14,13 +14,13 @@ DetailScene::DetailScene(float density) : Scene("detail"), root_(demo_ids::detai
     root_.setSpacing(16.0F * density);
     root_.setBackground(svk::Color::rgba(250, 249, 255));
 
-    auto title = makeLabel(2010, "自绘详情 B", density, 30.0F, 52.0F);
+    auto title = makeLabel(demo_ids::detailTitle, "自绘详情 B", density, 30.0F, 52.0F);
     title->setBold(true);
     root_.addChild(std::move(title));
-    auto body = makeLabel(2011, "共享 C++ 页面；返回后首页状态保留。", density, 17.0F, 84.0F);
+    auto body = makeLabel(demo_ids::detailBody, "共享 C++ 页面；返回后首页状态保留。", density, 17.0F, 84.0F);
     body->setTextColor(svk::Color::rgba(86, 80, 110));
     root_.addChild(std::move(body));
-    root_.addChild(makeSpacer(2012));
+    root_.addChild(makeSpacer(demo_ids::detailSpacer));
     auto back = makeButton(demo_ids::detailBack, "返回首页", density);
     back->setOnClick([this] { navigateBack(); });
     root_.addChild(std::move(back));

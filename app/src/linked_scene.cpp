@@ -95,25 +95,27 @@ public:
         background_ = Color::rgba(246, 247, 251);
 
         header_ = static_cast<RenderView*>(&addChild(std::make_unique<RenderView>(
-            3010, [this](Canvas& canvas, const Rect& bounds) { drawHeader(canvas, bounds); })));
-        auto pager = std::make_unique<svk::PagerView>(3011, kPageCount);
+            demo_ids::linkedHeader, [this](Canvas& canvas, const Rect& bounds) { drawHeader(canvas, bounds); })));
+        auto pager = std::make_unique<svk::PagerView>(demo_ids::linkedPager, kPageCount);
         pager_ = pager.get();
         pager_->setOffscreenPageLimit(1);
         pager_->setOnPageChanged([this](int) { updateTabStyles(); });
 
-        auto local = std::make_unique<svk::ListView>(3030, 3031, density_);
+        auto local = std::make_unique<svk::ListView>(
+            demo_ids::linkedLocalList, demo_ids::linkedLocalItems, density_);
         pages_[0] = local.get();
         local->setBackground(Color::rgba(235, 243, 251));
         local->setPadding(svk::Insets{18.0F * density_, 0.0F, 18.0F * density_, 24.0F * density_});
         local->setSpacing(8.0F * density_);
-        auto localTitle = std::make_unique<TextView>(3032, "行情视图", 20.0F * density_);
+        auto localTitle = std::make_unique<TextView>(
+            demo_ids::linkedLocalTitle, "行情视图", 20.0F * density_);
         localTitle->layoutParams().width = Dimension::matchParent();
         localTitle->layoutParams().height = Dimension::fixed(64.0F * density_);
         localTitle->setTextColor(Color::rgba(42, 49, 64));
         localTitle->setBold(true);
         local->addItem(std::move(localTitle));
         for (int item = 0; item < 28; ++item) {
-            local->addItem(makeCard(static_cast<svk::ViewId>(3300 + item),
+            local->addItem(makeCard(static_cast<svk::ViewId>(demo_ids::linkedCardBase + item),
                 "行情视图 · 本地条目 " + std::to_string(item + 1), density_));
         }
         local->setScrollConsumer([this](svk::ScrollView& page, float delta) { return scrollBy(page, delta); });
@@ -125,7 +127,8 @@ public:
         newsWeb_->layoutParams().width = Dimension::matchParent();
         newsWeb_->layoutParams().height = Dimension::matchParent();
         newsWeb_->setBackground(Color::rgba(248, 240, 231));
-        auto newsPage = std::make_unique<svk::ScrollView>(3040, density_, std::move(newsWeb));
+        auto newsPage = std::make_unique<svk::ScrollView>(
+            demo_ids::linkedNewsPage, density_, std::move(newsWeb));
         pages_[kNewsPage] = newsPage.get();
         configureWebPage(*newsPage, Color::rgba(248, 240, 231), newsWeb_);
         pager_->addPage(std::move(newsPage));
@@ -137,14 +140,15 @@ public:
         favoritesWeb_->setDocumentHeight(kDocumentHeight * density_);
         favoritesWeb_->setInputMode(svk::WebInputMode::Scene);
         favoritesWeb_->setBackground(Color::rgba(237, 247, 239));
-        auto favoritesPage = std::make_unique<svk::ScrollView>(3041, density_, std::move(favoritesWeb));
+        auto favoritesPage = std::make_unique<svk::ScrollView>(
+            demo_ids::linkedFavoritesPage, density_, std::move(favoritesWeb));
         pages_[kFavoritesPage] = favoritesPage.get();
         configureWebPage(*favoritesPage, Color::rgba(237, 247, 239), favoritesWeb_);
         pager_->addPage(std::move(favoritesPage));
         addChild(std::move(pager));
 
         topBar_ = static_cast<demo::AppTopBar*>(&addChild(std::make_unique<demo::AppTopBar>(
-            demo_ids::linkedTopBar, density_, 3012, "多视图联动 C", demo_ids::linkedBack, "返回",
+            demo_ids::linkedTopBar, density_, demo_ids::linkedTitle, "多视图联动 C", demo_ids::linkedBack, "返回",
             std::move(onBack), demo_ids::linkedMenu, "菜单",
             [this] { drawer_->toggle(clockSeconds_); }, 1.0F)));
 
@@ -170,43 +174,92 @@ public:
 
     // frame 由 Application 按安全区约束提供；这里只派生 C 页特有的区域关系。
     void layout(const Rect& frame) override {
+        // frame 是 Application 传入的安全区，使用宿主绝对坐标；先保存为整个 C 页根节点的边界。
         View::layout(frame);
+
+        // Header 的收起距离只允许在完全展开 0 与完全收起 maxOuterOffset() 之间，
+        // 防止滚动或尺寸变化把 Header 移到设计范围之外。
         outerOffset_ = svk::clamp(outerOffset_, 0.0F, maxOuterOffset());
+
+        // TopBar 和 Header 使用固定高度；正文不预设高度，稍后占据 Tab 下方的剩余空间。
         const float topHeight = 60.0F * density_;
         const float headerHeight = 170.0F * density_;
         const float tabHeight = 50.0F * density_;
+
+        // 抽屉占页面宽度的 34%，正文只跟随其中 20% 的位移，形成较弱的横向视差。
         const float drawerWidth = frame_.width * 0.34F;
+        // 首次布局时把入场偏移初始化为根视图高度减去 TopBar、Tab 的高度，
+        // 使 Header 收起时 Tab 恰好停在根视图底部；之后只读取并钳制滚动产生的新值。
         const float revealOffset = ensureEntryRevealOffset();
+        // 抽屉完全打开时主内容左移页面宽度的 34% * 20% = 6.8%，关闭时为 0。
         const float mainShift = -drawerWidth * drawer_->progress() * 0.20F;
+
+        // TopBar 始终固定在安全区顶部，不应用 Header 的纵向偏移或抽屉的横向偏移。
         topBarFrame_ = Rect{frame_.x, frame_.y, frame_.width, topHeight};
+
+        // Header 位于 TopBar 下方；outerOffset_ 越大，Header 越向上收起。
+        // 完全收起时其底边与 TopBar 底边重合，其余部分位于安全区上方并被裁剪。
         const Rect headerFrame{
             frame_.x + mainShift,
             topBarFrame_.bottom() - outerOffset_,
             frame_.width,
             headerHeight,
         };
+
+        // 整个 Tab 条紧跟 Header 底边，同时叠加首次进入页面的纵向偏移。
+        // Header 展开或收起时 Tab 随之移动；revealOffset 上滑归零后，Tab 到达正常位置。
         tabFrame_ = Rect{frame_.x + mainShift, headerFrame.bottom() + revealOffset, frame_.width, tabHeight};
+
+        // PagerView 的可见正文区域：横向随抽屉联动，纵向紧跟 Tab 并延伸到根视图底部。
+        // 各页实际视口高度由 scrollViewportHeight() 固定；Header 展开压缩可见区域时由
+        // PagerView 统一裁剪，避免平台 Web 在联动过程中反复改变视口高度。
         contentFrame_ = Rect{
+            // 与 Header、Tab 使用相同的横向偏移，抽屉打开时正文一起左移。
             frame_.x + mainShift,
+            // 正文从整个 Tab 条的底边开始，Header 或入场偏移改变时随 Tab 一起移动。
             tabFrame_.bottom(),
+            // 正文与根视图等宽，PagerView 再以此宽度横向排列三个页面。
             frame_.width,
+            // 可见高度为 Tab 底部到根视图底部的剩余空间；首次进入时 Tab 位于底部，
+            // 正文高度为 0。钳制下界避免 Tab 超出根视图后产生负高度。
             std::max(0.0F, frame_.bottom() - tabFrame_.bottom()),
         };
+
+        // 将前面计算的绝对坐标写入 Header；其 drawHeader() 后续直接使用这个边界绘制。
         header_->layout(headerFrame);
+
+        // 抽屉打开后切断资讯 Web 与 C 页的协调滚动，改由 Scene/抽屉统一处理输入；
+        // 抽屉完全关闭后恢复页内滚动与外层 Header 的联动。
         newsWeb_->setInputMode(drawer_->progress() > 0.0001F ? svk::WebInputMode::Scene
                                                              : svk::WebInputMode::Coordinated);
+
+        // 两个 Web 页在布局前同步最新文档高度，供 ScrollModel 计算最大内部滚动距离；
+        // 这里设置的是可滚动内容范围，不是平台 Web 的可见视口高度。
         pages_[kNewsPage]->setContentExtent(newsWeb_->documentHeight());
         pages_[kFavoritesPage]->setContentExtent(favoritesWeb_->documentHeight());
-        // 平台页视口保持 Header 完全收起时的高度，由 PagerView 的可见区域统一裁剪。
+
+        // 三页统一使用 Header 完全收起时的视口高度，即根视图去掉 TopBar 和 Tab 后的高度。
+        // contentFrame_ 变矮只改变 PagerView 的可见范围，不改变列表或平台 Web 的实际布局高度。
         for (svk::ScrollView* page : pages_) page->layoutParams().height = Dimension::fixed(scrollViewportHeight());
+
+        // PagerView 使用 contentFrame_ 作为可见区域，并按横向翻页进度排列行情、资讯、自选三页，
+        // 每页宽度等于 contentFrame_.width，高度使用上面设置的固定值，超出部分统一裁剪。
         pager_->layout(contentFrame_);
+
+        // 将整个 TopBar 的边界交给 AppTopBar，由其继续布局返回按钮、居中标题和菜单按钮。
         topBar_->layout(topBarFrame_);
+
+        // 三个 Tab 按钮平分整个 Tab 条的宽度，每个按钮四周内缩 5dp，形成按钮之间的间距。
         const float tabWidth = tabFrame_.width / static_cast<float>(kPageCount);
         for (int index = 0; index < kPageCount; ++index) {
             tabs_[index]->layout(Rect{
+                // x 为 Tab 条左边加上前面各等分区域的宽度，再右移 5dp。
                 tabFrame_.x + tabWidth * static_cast<float>(index) + 5.0F * density_,
+                // y 相对整个 Tab 条顶部内缩 5dp，三个按钮始终处于同一水平线上。
                 tabFrame_.y + 5.0F * density_,
+                // 每个等分区域左右各留 5dp，因此按钮宽度减去 10dp。
                 tabWidth - 10.0F * density_,
+                // 整个 Tab 条高 50dp，上下各留 5dp 后按钮高度为 40dp。
                 tabFrame_.height - 10.0F * density_,
             });
         }
